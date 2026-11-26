@@ -562,6 +562,8 @@ def test_sealed_cookie_is_wiped_before_the_job_is_done():
 
     sealed = seal_cookie("ll-session=sealed")
     assert "ll-session" not in sealed
+    settings.landlord_mode = "live"
+    landlords.set_client_factory(lambda source: _client(lambda request: httpx.Response(200, json=_bf_ads(True))))
     db = Session()
     user = _user(db)
     job = Job(user_id=user.id, source_id="bostadsformedlingen", kind="store_session", payload=json.dumps({"sealed": sealed}))

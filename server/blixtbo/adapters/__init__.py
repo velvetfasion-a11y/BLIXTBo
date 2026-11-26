@@ -100,6 +100,19 @@ def renew(client: httpx.Client, source_id: str, secret: dict, payload: dict, gua
     return paused("site_changed", "Hyresvärden saknar adapter", "Förnyelsen gjordes inte.")
 
 
+def verify_session(client: httpx.Client, source_id: str, cookie: str, guard: SiteGuard | None = None) -> StepResult:
+    """Strict check of a pasted session. Only landlords with a real logged-in signal are supported."""
+    source_id = canonical(source_id)
+    if source_id == "bostadsformedlingen":
+        return bostadsformedlingen.verify(client, cookie, guard)
+    return StepResult(
+        ok=False,
+        error="session_unsupported",
+        title="Sessionen kan inte kontrolleras",
+        body="Den här hyresvärden kan inte kontrollera en inklistrad session än.",
+    )
+
+
 def session(client: httpx.Client, source_id: str, cookie: str, kind: str, payload: dict, guard: SiteGuard | None = None) -> StepResult:
     source_id = canonical(source_id)
     if source_id == "bostadsformedlingen":

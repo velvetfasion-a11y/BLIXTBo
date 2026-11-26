@@ -36,6 +36,23 @@ def run_tick(db, now: datetime | None = None) -> int:
     return ran
 
 
+def run_session_checks(db) -> int:
+    """Pasted sessions are checked right away, so the user is not left waiting for the next full tick."""
+    jobs = db.query(Job).filter(Job.status == "queued", Job.kind == "store_session").order_by(Job.run_at.asc()).limit(5).all()
+    for job in jobs:
+        run_job(db, job)
+    db.commit()
+    return len(jobs)
+
+
+def session_tick() -> int:
+    db = session()
+    try:
+        return run_session_checks(db)
+    finally:
+        db.close()
+
+
 def tick() -> int:
     db = session()
     try:
@@ -46,9 +63,14 @@ def tick() -> int:
 
 def main() -> None:
     init_db()
+    last_full = 0.0
     while True:
-        tick()
-        time.sleep(60)
+        if time.monotonic() - last_full >= 60:
+            tick()
+            last_full = time.monotonic()
+        else:
+            session_tick()
+        time.sleep(2)
 
 
 if __name__ == "__main__":

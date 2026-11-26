@@ -1,6 +1,7 @@
 import json
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 import httpx
@@ -599,9 +600,40 @@ def save_session(source_id: str, body: dict, user: User = Depends(require_user),
         raise HTTPException(status_code=503, detail="Sessionen kan inte sparas just nu.")
     except ValueError:
         raise HTTPException(status_code=400, detail="Bara hyresvärdens session tas emot. BankID sparas inte.")
-    db.add(Job(user_id=user.id, source_id=source_id, kind="store_session", payload=json.dumps({"sealed": sealed})))
+    recent = datetime.now(timezone.utc) - timedelta(seconds=60)
+    tries = (
+        db.query(Job)
+        .filter(Job.user_id == user.id, Job.source_id == source_id, Job.kind == "store_session", Job.run_at >= recent)
+        .count()
+    )
+    if tries >= 6:
+        raise HTTPException(status_code=429, detail="Vänta en minut innan du försöker igen.")
+    job = Job(user_id=user.id, source_id=source_id, kind="store_session", payload=json.dumps({"sealed": sealed}))
+    db.add(job)
     db.commit()
-    return {"queued": True, "source_id": source_id}
+    # Nothing is connected yet. The worker checks the session first; poll session_status.
+    return {"queued": True, "status": "pending", "source_id": source_id, "job_id": job.id}
+
+
+SESSION_MESSAGES = {
+    "session_invalid": "Du verkar inte vara inloggad hos hyresvärden med den här sessionen. Logga in där, kopiera sessionen igen och försök på nytt. Inget är kopplat.",
+    "session_unavailable": "Vi kunde inte kontrollera sessionen hos hyresvärden just nu. Inget är kopplat. Försök igen om en stund.",
+    "session_unsupported": "Den här hyresvärden kan inte kontrollera en inklistrad session än. Inget är kopplat.",
+}
+
+
+@app.get("/connections/{source_id}/session/{job_id}")
+def session_status(source_id: str, job_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+    """pending | verified | invalid. verified only after the landlord confirmed the login."""
+    job = db.query(Job).filter_by(id=job_id, user_id=user.id, source_id=source_id, kind="store_session").one_or_none()
+    if job is None:
+        raise HTTPException(status_code=404, detail="Kontrollen finns inte.")
+    if job.status == "done" and not job.last_error:
+        return {"status": "verified", "source_id": source_id, "message": "Du är inloggad. Sessionen är kontrollerad och sparad."}
+    if job.status in ("failed", "done"):
+        code = job.last_error if job.last_error in SESSION_MESSAGES else "session_unavailable"
+        return {"status": "invalid", "code": code, "source_id": source_id, "message": SESSION_MESSAGES[code]}
+    return {"status": "pending", "source_id": source_id}
 
 
 @app.put("/connections/{source_id}/fee-due")

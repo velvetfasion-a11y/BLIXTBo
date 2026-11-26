@@ -39,6 +39,46 @@ def _expired(response: httpx.Response) -> bool:
     return False
 
 
+def verify(client: httpx.Client, cookie: str, guard: SiteGuard | None = None) -> StepResult:
+    """Is this cookie a logged-in Bostadsförmedlingen session? Only a positive ArInloggad counts.
+
+    Result codes: session_verified, session_invalid (the site says not logged in),
+    session_unavailable (blocked, changed or unreadable; nothing is concluded).
+    """
+    unavailable = StepResult(
+        ok=False,
+        error="session_unavailable",
+        title="Sessionen kunde inte kontrolleras",
+        body="Bostadsförmedlingen svarade inte som väntat. Inget är kopplat.",
+    )
+    try:
+        response = _ads(client, cookie, guard)
+    except RobotsBlocked:
+        return unavailable
+    except httpx.HTTPError:
+        return unavailable
+    if response.status_code in (301, 302, 303, 307, 308):
+        loc = (response.headers.get("location") or "").lower()
+        if "login" in loc or "logga" in loc:
+            return StepResult(ok=False, error="session_invalid", title="Inte inloggad", body="Bostadsförmedlingen säger att sessionen inte är inloggad.")
+        return unavailable
+    if response.status_code == 401:
+        return StepResult(ok=False, error="session_invalid", title="Inte inloggad", body="Bostadsförmedlingen säger att sessionen inte är inloggad.")
+    if response.status_code != 200 or captcha(response.status_code, response.text):
+        return unavailable
+    try:
+        data = response.json()
+    except Exception:
+        return unavailable
+    rows = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+    flags = [row["ArInloggad"] for row in rows if isinstance(row, dict) and "ArInloggad" in row]
+    if not flags or any(not isinstance(flag, bool) for flag in flags):
+        return unavailable
+    if all(flag is True for flag in flags):
+        return StepResult(ok=True, error="session_verified", title="Sessionen är kontrollerad", body="Du är inloggad hos Bostadsförmedlingen.")
+    return StepResult(ok=False, error="session_invalid", title="Inte inloggad", body="Bostadsförmedlingen säger att sessionen inte är inloggad.")
+
+
 def _listing(data, payload: dict) -> dict | None:
     if not isinstance(data, list):
         return None

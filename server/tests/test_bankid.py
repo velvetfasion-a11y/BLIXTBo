@@ -35,6 +35,16 @@ def _secret(user: User, login: LandlordLogin) -> dict:
     return decrypt_secret(unwrap_dek(user.dek_nonce, user.dek_wrapped), login.secret_nonce, login.secret_ciphertext)
 
 
+def _bf_logged_in():
+    """The landlord confirms the pasted session is logged in. Without this a paste is never saved."""
+    import httpx
+
+    settings.landlord_mode = "live"
+    landlords.set_client_factory(
+        lambda source: httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[{"LagenhetId": 1, "ArInloggad": True}])))
+    )
+
+
 def test_flags_are_per_landlord():
     assert landlords.requires_bankid("bostadsformedlingen") is True
     assert landlords.requires_bankid("wahlin") is False
@@ -74,6 +84,7 @@ def test_only_the_session_cookie_is_stored():
     db.commit()
     assert waiting.status == "waiting_bankid"
 
+    _bf_logged_in()
     job = Job(user_id=user.id, source_id="bostadsformedlingen", kind="store_session", payload='{"cookie":"ll-session=abc"}')
     db.add(job)
     db.commit()
@@ -102,10 +113,13 @@ def test_renewal_pauses_and_notifies_without_a_second_job():
     db.add(created)
     db.commit()
     run_job(db, created)
+    _bf_logged_in()
     stored = Job(user_id=user.id, source_id="bostadsformedlingen", kind="store_session", payload='{"cookie":"sess=1"}')
     db.add(stored)
     db.commit()
     run_job(db, stored)
+    settings.landlord_mode = "dry-run"
+    landlords.reset_client_factory()
     login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id="bostadsformedlingen").one()
     login.next_renewal_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     db.commit()

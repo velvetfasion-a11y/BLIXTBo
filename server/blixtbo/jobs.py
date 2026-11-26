@@ -157,6 +157,9 @@ def run_job(db, job: Job) -> None:
         job.last_error = type(exc).__name__
 
 
+SESSION_CODES = ("session_invalid", "session_unavailable", "session_unsupported")
+
+
 def session_cookie_from_body(body: object) -> str:
     """Accept only an opaque landlord session cookie. Never BankID fields."""
     if not isinstance(body, dict):
@@ -169,7 +172,12 @@ def session_cookie_from_body(body: object) -> str:
     if not isinstance(cookie, str):
         raise ValueError("session")
     cookie = cookie.strip()
+    if cookie[:7].lower() == "cookie:":
+        cookie = cookie[7:].strip()
     if not cookie or len(cookie) > 4096 or cookie[:1] in "{[":
+        raise ValueError("session")
+    # One header line of printable ASCII. No newlines, so nothing can be injected into the request.
+    if any(ord(char) < 32 or ord(char) > 126 for char in cookie):
         raise ValueError("session")
     return cookie
 
@@ -425,6 +433,13 @@ def store_session(db, user: User, job: Job) -> None:
         job.status = "failed"
         job.last_error = "refused"
         job.payload = "{}"
+        return
+    # Check the session against the landlord first. Nothing is encrypted, saved or activated unless it is logged in.
+    result = landlords.verify_session(job.source_id, cookie)
+    job.payload = "{}"
+    if not (result.ok and result.error == "session_verified"):
+        job.status = "failed"
+        job.last_error = result.error if result.error in SESSION_CODES else "session_unavailable"
         return
     ensure_user_key(user)
     login = _login_for(db, user, job.source_id)

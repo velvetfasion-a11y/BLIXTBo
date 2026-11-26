@@ -303,6 +303,24 @@ def run_with_session(source_id: str, cookie: str, kind: str = "apply", payload: 
         client.close()
 
 
+def verify_session(source_id: str, cookie: str, guard=None) -> StepResult:
+    """Check a pasted session against the landlord before anything is saved.
+
+    Never verified outside live mode: dry-run cannot see the landlord, so it says so.
+    """
+    if not cookie or not accepts_cookie(source_id):
+        return StepResult(ok=False, error="session_unsupported", title="Sessionen kan inte tas emot", body="Den här hyresvärden tar inte emot en session.")
+    if settings.landlord_mode != "live":
+        return StepResult(ok=False, error="session_unavailable", title="Sessionen kan inte kontrolleras", body="Kontrollen är avstängd i testläge.")
+    client = _client(source_id)
+    try:
+        return adapters.verify_session(client, source_id, cookie, guard)
+    except Exception:
+        return StepResult(ok=False, error="session_unavailable", title="Sessionen kunde inte kontrolleras", body="Kontrollen misslyckades. Inget är kopplat.")
+    finally:
+        client.close()
+
+
 def create_account(source_id: str, username: str, password: str) -> StepResult:
     site = landlord(source_id)
     if site and site.requires_bankid and not site.accepts_password:
