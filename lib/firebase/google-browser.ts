@@ -5,7 +5,7 @@ function authCode(error: unknown) {
   return "";
 }
 
-/** iPhone, iPod, and iPad Safari. Other iOS browsers stay on the popup path. */
+/** iPhone, iPod, and iPad Safari. Other iOS browsers stay on the popup path. Sign-in no longer uses this to pick the redirect; kept for callers and tests. */
 export function isMobileSafari(nav?: BrowserNav) {
   const current = nav ?? (typeof navigator === "undefined" ? undefined : navigator);
   if (!current) return false;
@@ -15,6 +15,24 @@ export function isMobileSafari(nav?: BrowserNav) {
   if (!iOSDevice && !iPadOs) return false;
   if (/CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo|GSA\//.test(ua)) return false;
   return /Safari/i.test(ua);
+}
+
+type DisplayEnv = { standalone?: boolean; displayModeStandalone?: boolean };
+
+/**
+ * Home-screen web app (iOS "standalone" or display-mode: standalone). A popup there opens in a
+ * separate in-app sheet that cannot reach the app, so sign-in uses the redirect.
+ */
+export function isStandaloneApp(env?: DisplayEnv) {
+  const current: DisplayEnv =
+    env ??
+    (typeof window === "undefined"
+      ? {}
+      : {
+          standalone: (navigator as Navigator & { standalone?: boolean }).standalone === true,
+          displayModeStandalone: typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches,
+        });
+  return Boolean(current.standalone || current.displayModeStandalone);
 }
 
 export function isPopupBlocked(error: unknown) {

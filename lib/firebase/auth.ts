@@ -13,9 +13,9 @@ import {
   type UserCredential,
 } from "firebase/auth";
 import { firebaseAuth, firebaseConfigured, usingEmulators } from "@/lib/firebase/client";
-import { appleDisplayName, appleErrorMessage, googleErrorMessage, isMobileSafari, isPopupBlocked } from "@/lib/firebase/google-browser";
+import { appleDisplayName, appleErrorMessage, googleErrorMessage, isMobileSafari, isPopupBlocked, isStandaloneApp } from "@/lib/firebase/google-browser";
 
-export { appleDisplayName, appleErrorMessage, googleErrorMessage, isMobileSafari, isPopupBlocked };
+export { appleDisplayName, appleErrorMessage, googleErrorMessage, isMobileSafari, isPopupBlocked, isStandaloneApp };
 
 const PENDING_KEY = "blixtbo-auth-redirect";
 let redirectResult: Promise<UserCredential | null> | null = null;
@@ -53,10 +53,15 @@ function beginRedirect(auth: ReturnType<typeof firebaseAuth>, provider: AuthProv
   return signInWithRedirect(auth, provider).then(() => null);
 }
 
-/** Popup first. Mobile Safari and blocked popups use a full-page redirect. */
+/**
+ * Popup first, everywhere including iPhone and iPad Safari. It must be called straight from the
+ * click handler (no await before it) so Safari allows the window. The full-page redirect is only
+ * for home-screen apps and for browsers that block the popup. Either way the result is picked up
+ * by the sign-in bootstrap (getRedirectResult + onAuthStateChanged), so no sign-in is lost.
+ */
 async function signInWithOAuth(provider: AuthProvider, name: ProviderName): Promise<UserCredential | null> {
   const auth = firebaseAuth();
-  if (isMobileSafari()) return beginRedirect(auth, provider, name);
+  if (isStandaloneApp()) return beginRedirect(auth, provider, name);
   try {
     return await signInWithPopup(auth, provider);
   } catch (error) {
@@ -66,8 +71,8 @@ async function signInWithOAuth(provider: AuthProvider, name: ProviderName): Prom
 }
 
 /**
- * Popup first. Mobile Safari and blocked popups use a full-page redirect;
- * call `takeRedirectResult` on the next load to finish that sign-in.
+ * Popup first. Home-screen apps and blocked popups use a full-page redirect;
+ * the bootstrap calls `takeRedirectResult` on the next load to finish that sign-in.
  * Resolves to null when the browser is leaving for the provider.
  */
 export async function signInWithGoogle(): Promise<UserCredential | null> {

@@ -1,26 +1,14 @@
 "use client";
 
-import type { UserCredential } from "firebase/auth";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { AuthCard, type AuthErrors, type AuthMode, type AuthView } from "@/components/auth-card";
-import {
-  accountFromProvider,
-  appleErrorMessage,
-  consumeRedirectProvider,
-  googleErrorMessage,
-  providerMethod,
-  rememberProviderName,
-  signInWithApple,
-  signInWithGoogle,
-  signOutGoogle,
-  takeRedirectResult,
-} from "@/lib/firebase/auth";
+import { appleErrorMessage, googleErrorMessage, signInWithApple, signInWithGoogle, signOutGoogle } from "@/lib/firebase/auth";
+import { getAuthFlow, getServerAuthFlow, setAuthFlow, subscribeAuthFlow } from "@/lib/firebase/auth-flow";
 import { firebaseConfigured } from "@/lib/firebase/client";
+import { completeSignIn } from "@/lib/firebase/complete-sign-in";
 import { useStore } from "@/lib/store";
 import type { User } from "@/lib/types";
-
-let redirectClaimed = false;
 
 type Provider = "google" | "apple";
 
@@ -46,8 +34,12 @@ function confirmProblem(password: string, confirm: string) {
 export function SignIn({ variant = "embedded" }: { variant?: "page" | "embedded" }) {
   const store = useStore();
   const router = useRouter();
-  const [opening, setOpening] = useState<Provider | null>(null);
-  const [error, setError] = useState("");
+  // The spinner and the error are shared with AuthBootstrap, which finishes redirect sign-ins.
+  const flow = useSyncExternalStore(subscribeAuthFlow, getAuthFlow, getServerAuthFlow);
+  const opening: Provider | null = flow.opening;
+  const error = flow.error;
+  const setOpening = (value: Provider | null) => setAuthFlow({ opening: value });
+  const setError = (value: string) => setAuthFlow({ error: value });
   const [mode, setMode] = useState<AuthMode>("login");
   const [view, setView] = useState<AuthView>("credentials");
   const [email, setEmail] = useState("");
@@ -60,67 +52,8 @@ export function SignIn({ variant = "embedded" }: { variant?: "page" | "embedded"
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
-  const adoptRef = useRef<(result: UserCredential, method: Provider) => Promise<void>>(async () => undefined);
 
-  async function adopt(result: UserCredential, method: Provider) {
-    const account = accountFromProvider(result, method);
-    if (!account.email.includes("@")) {
-      setError(method === "apple" ? "Apple-kontot har ingen e-postadress." : "Google-kontot har ingen e-postadress.");
-      setOpening(null);
-      await signOutGoogle().catch(() => undefined);
-      return;
-    }
-    const fallback = account.email.split("@")[0]?.replace(/[._-]/g, " ").trim() || "Ny användare";
-    if (method === "apple" && account.name) {
-      await rememberProviderName(result, account.name).catch((caught) => console.error(caught));
-    }
-    store.signIn({ name: account.name || fallback, email: account.email, method });
-    try {
-      await store.attachGoogle(result.user.uid);
-      const token = await result.user.getIdToken();
-      const api = process.env.NEXT_PUBLIC_API_URL;
-      if (api) {
-        await fetch(`${api.replace(/\/$/, "")}/auth/firebase`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ idToken: token }),
-        }).catch(() => undefined);
-      }
-    } catch (caught) {
-      console.error(caught);
-    }
-    router.push("/guide");
-  }
-
-  useEffect(() => {
-    adoptRef.current = adopt;
-  });
-
-  useEffect(() => {
-    let active = true;
-    takeRedirectResult()
-      .then((result) => {
-        if (!active || redirectClaimed) return;
-        const pending = consumeRedirectProvider();
-        if (!result) return;
-        redirectClaimed = true;
-        const method = providerMethod(result, pending);
-        setOpening(method);
-        return adoptRef.current(result, method);
-      })
-      .catch((caught) => {
-        console.error(caught);
-        if (!active || redirectClaimed) return;
-        redirectClaimed = true;
-        const pending = consumeRedirectProvider();
-        const message = pending === "apple" ? appleErrorMessage(caught) : googleErrorMessage(caught);
-        if (message) setError(message);
-        setOpening(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  useEffect(() => () => setAuthFlow({ opening: null, error: "" }), []);
 
   function finish(method: User["method"], accountEmail: string) {
     const fallback = accountEmail.split("@")[0]?.replace(/[._]/g, " ") || "Ny användare";
@@ -143,7 +76,13 @@ export function SignIn({ variant = "embedded" }: { variant?: "page" | "embedded"
     try {
       const result = provider === "apple" ? await signInWithApple() : await signInWithGoogle();
       if (!result) return;
-      await adopt(result, provider);
+      const outcome = await completeSignIn(store, { credential: result, method: provider });
+      if (!outcome.ok) {
+        setError(outcome.message);
+        setOpening(null);
+        return;
+      }
+      router.push("/guide");
     } catch (caught) {
       console.error(caught);
       setError(provider === "apple" ? appleErrorMessage(caught) : googleErrorMessage(caught));

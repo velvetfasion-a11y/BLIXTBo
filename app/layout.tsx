@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Familjen_Grotesk, Fraunces } from "next/font/google";
+import { AuthBootstrap } from "@/components/auth-bootstrap";
 import { JsonLd } from "@/components/json-ld";
 import { StoreProvider } from "@/lib/store";
 import { HOME_DESCRIPTION, HOME_TITLE, organizationJsonLd } from "@/lib/seo";
@@ -63,7 +64,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="sv" className={`${sans.variable} ${serif.variable} h-full antialiased`}>
       <body className="min-h-full bg-paper font-sans text-ink">
         <JsonLd data={organizationJsonLd()} />
-        <StoreProvider>{children}</StoreProvider>
+        <StoreProvider>
+          <AuthBootstrap />
+          {children}
+        </StoreProvider>
       </body>
     </html>
   );
