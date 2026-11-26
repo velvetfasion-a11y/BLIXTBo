@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from blixtbo import crypto, landlords, public_listings
@@ -79,17 +80,36 @@ def user_from_firebase(request: Request, db: Session) -> User | None:
     email = str(decoded.get("email") or "").lower()
     if not uid or not email:
         return None
-    user = db.query(User).filter_by(firebase_uid=uid).one_or_none()
+    def existing() -> User | None:
+        found = db.query(User).filter_by(firebase_uid=uid).one_or_none()
+        if found is None:
+            found = db.query(User).filter_by(email=email).one_or_none()
+        if found is None and sub:
+            found = db.query(User).filter_by(google_sub=sub).one_or_none()
+        return found
+
+    def touch(found: User) -> None:
+        found.firebase_uid = uid
+        if decoded.get("name") and not found.name:
+            found.name = str(decoded.get("name"))
+
+    sub = str(decoded.get("sub") or uid)
+    user = existing()
     if user is None:
-        user = db.query(User).filter_by(email=email).one_or_none()
-    if user is None:
-        user = User(email=email, name=str(decoded.get("name") or ""), google_sub=str(decoded.get("sub") or uid), auth_method="google", firebase_uid=uid)
+        user = User(email=email, name=str(decoded.get("name") or ""), google_sub=sub, auth_method="google", firebase_uid=uid)
         db.add(user)
     else:
-        user.firebase_uid = uid
-        if decoded.get("name") and not user.name:
-            user.name = str(decoded.get("name"))
-    db.commit()
+        touch(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        # First sign-in fires several API calls at once; another request created the row first.
+        db.rollback()
+        user = existing()
+        if user is None:
+            raise
+        touch(user)
+        db.commit()
     return user
 
 
