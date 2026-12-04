@@ -509,7 +509,7 @@ def flush_mail(db: Session, now: datetime | None = None) -> int:
         if _mailed_recently(db, user_id, now):
             continue
         user = db.get(User, user_id)
-        if user is None or user.deleted_at is not None or not _deliverable(user.email):
+        if user is None or user.deleted_at is not None or not _deliverable(user.email) or user.mail_reminders is False:
             continue
         blocks = []
         for item in items:
@@ -521,6 +521,7 @@ def flush_mail(db: Session, now: datetime | None = None) -> int:
                 blocks.append(f"{item.secondary_label}: {_public_href(item.secondary_href)}")
             blocks.append("")
         subject = "Blixtbo: en sak att göra" if len(items) == 1 else "Blixtbo: hyresvärdar behöver dig"
+        blocks.append("Vill du inte ha de här mejlen? Stäng av dem under Inställningar: https://blixtbo.se/installningar")
         if mailer.send(user.email, subject, "\n".join(blocks).strip()):
             db.add(AuditLog(actor_email="keepalive", action=MAIL_ACTION, target=user_id))
             sent += 1

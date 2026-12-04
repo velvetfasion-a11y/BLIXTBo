@@ -54,7 +54,38 @@ export type Filters = {
   minSqm: number;
   minFloor: number;
   moveIn: string;
+  /** Landlords (source ids) the person chose to hide with "Hoppa över alla från …". Shown again under Filter. */
+  hiddenSources?: string[];
+  /** GB-56. All optional so filters saved before this still load. */
+  /** Län codes (SCB, "01" = Stockholms län). */
+  lan?: string[];
+  /** Kommun codes (SCB, "0180" = Stockholm). */
+  kommun?: string[];
+  /** Free text: address, area, kommun. */
+  text?: string;
+  roomsMin?: number;
+  roomsMax?: number;
+  sqmMax?: number;
+  /** Hide ground-floor homes (våning 1 or higher). */
+  excludeGround?: boolean;
+  /** When a floor limit is on, still show homes whose floor the source does not state. */
+  floorUnknown?: boolean;
+  contract?: ContractType[];
+  queue?: QueueType[];
+  /** Per kind of special housing: hide it, or show only it. Missing = no opinion. */
+  special?: Partial<Record<SpecialKind, "hide" | "only">>;
+  /** Every selected amenity must be there. */
+  amenities?: Amenity[];
+  /** Furthest from the kommun centre, in km. 0/undefined = no limit. */
+  maxDistanceKm?: number;
+  sort?: SortId;
 };
+
+export type SortId = "relevans" | "nyast" | "hyra_asc" | "hyra_desc" | "hyra_kvm" | "yta_desc" | "centrum" | "narmast_mig" | "deadline" | "inflyttning";
+export type ContractType = "tillsvidare" | "korttid";
+export type QueueType = "kopoang" | "kotid" | "forst_till_kvarn" | "lotteri" | "snabben";
+export type SpecialKind = "student" | "youth" | "senior" | "short";
+export type Amenity = "balcony" | "elevator" | "newbuild" | "accessible" | "dishwasher" | "washer" | "pets" | "furnished" | "parking";
 
 export type Listing = {
   id: string;
@@ -66,11 +97,14 @@ export type Listing = {
   rooms: number;
   floor: number;
   floors: number;
+  floorKnown?: boolean;
   moveIn: string;
   ageMinutes: number;
   deadlineHours: number | null;
   publishedAt: string;
   deadlineAt: string | null;
+  queueName?: string;
+  firstCome?: boolean;
   sourceId: string;
   photos: string[];
   title: string;
@@ -92,7 +126,31 @@ export type Listing = {
   qasaId?: string;
   manualApply?: boolean;
   applyUrl?: string;
+  /** GB-62: a new-build ad with several flats. rent/sqm are the lowest, these the highest. 0 = one value. */
+  rentMax?: number;
+  sqmMax?: number;
+  /** GB-62: publishedAt is the day Blixtbo first saw the ad, not the landlord's own date. */
+  publishedEstimated?: boolean;
   rankScore?: number;
+  /** GB-56. Location is known only when the source or the geocoder gave coordinates. */
+  lat?: number | null;
+  lon?: number | null;
+  /** Kilometres from the listing to the centre of its own kommun. Absent = unknown, never a guess. */
+  distanceKm?: number | null;
+  centreName?: string;
+  /** Kilometres from the person, only when "Närmast mig" is on. */
+  distanceMeKm?: number | null;
+  kommun?: string;
+  kommunCode?: string;
+  lan?: string;
+  lanCode?: string;
+  special?: SpecialKind[];
+  amenities?: Amenity[];
+  contract?: ContractType | "";
+  queueType?: QueueType | "";
+  queueLabel?: string;
+  /** Same flat listed by another source too (GB-64 dedupe): one card, a pointer to the other. */
+  alsoAt?: { sourceId: string; sourceName: string; url: string }[];
 };
 
 export type CustomLandlordKind = "hyresvard" | "byggbolag" | "annat";
@@ -127,11 +185,28 @@ export type Source = {
   bindingApply?: boolean;
   messageApply?: boolean;
   loginUrl?: string;
+  /** GB-53b: the landlord's own registration page (Blixtbo cannot create the account there). */
+  signupUrl?: string;
+  /** Landlord site for sources Blixtbo cannot connect. */
+  siteUrl?: string;
   usernameLabel?: string;
   applicationLimit?: number | null;
   plusLimit?: number | null;
   plusPriceKr?: number | null;
   plusUrl?: string;
+};
+
+/** The server's one answer to "what is my account state at this landlord, and what do I do now?" (GB-52). */
+export type AccountStep = {
+  state: "none" | "working" | "connected" | "needs_step" | "failed";
+  action: "none" | "wait" | "create" | "code" | "password" | "open" | "open_then_password" | "bankid" | "retry";
+  status?: string;
+  code?: string;
+  title: string;
+  body: string;
+  url?: string;
+  label?: string;
+  job_id?: string;
 };
 
 export type Connection = {
@@ -148,6 +223,7 @@ export type Connection = {
   keepaliveStrategy?: string | null;
   keepaliveNotice?: string | null;
   feeDueAt?: string | null;
+  step?: AccountStep | null;
 };
 
 export type AppStatus = "skickad" | "visning" | "erbjuden" | "accepterad" | "avbojd" | "kontrakt" | "nekad" | "aterkallad";
@@ -174,6 +250,9 @@ export type Application = {
   depositKr?: number;
   nextSteps?: string[];
   affectsQueue?: boolean;
+  /** GB-62: what really happened at the landlord. Absent = example account (or before GB-62). */
+  delivery?: "queued" | "sent" | "waiting" | "not_sent" | "cancelled";
+  deliveryNote?: string;
 };
 
 export type Queue = {
@@ -249,8 +328,12 @@ export type QasaNote = {
   sent: boolean;
 };
 
+export type SavedFilter = { id: string; name: string; filters: Filters; savedAt: string };
+
 export type Persisted = {
   version: 1;
+  /** GB-56: named filter sets (sort included). Synced with the profile when signed in. */
+  savedFilters?: SavedFilter[];
   user: User | null;
   qasaNotes: Record<string, QasaNote>;
   filters: Filters;

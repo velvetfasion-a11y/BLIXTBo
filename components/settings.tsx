@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { IconChevron } from "@/components/icons";
 import { SupportDesk } from "@/components/support";
-import { Button, Field } from "@/components/ui";
+import { Button, Field, Switch } from "@/components/ui";
 import { DELETE_SCOPES, confirmationMatches, needsRecentLogin, type DeleteScope } from "@/lib/account";
 import { apiFetch } from "@/lib/api";
 import { billingLabel } from "@/lib/billing";
@@ -41,16 +41,47 @@ export function Settings() {
   const selected = DELETE_SCOPES.find((item) => item.id === choice) ?? null;
   const confirmed = confirmationMatches(phrase);
 
+  const [mailReminders, setMailReminders] = useState<boolean | null>(null);
+  const [mailError, setMailError] = useState("");
+
   useEffect(() => {
     document.title = "Inställningar · Blixtbo";
   }, []);
+
+  const signedIn = Boolean(user && !user.demo);
+  useEffect(() => {
+    if (!signedIn || !firebaseConfigured()) return;
+    let cancelled = false;
+    void apiFetch("/account/mail-prefs")
+      .then(({ response, data }) => {
+        if (!cancelled && response.ok) setMailReminders((data as { reminders?: boolean }).reminders !== false);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn]);
+
+  async function toggleMailReminders() {
+    if (mailReminders === null) return;
+    const next = !mailReminders;
+    setMailReminders(next);
+    setMailError("");
+    try {
+      const { response } = await apiFetch("/account/mail-prefs", { method: "PUT", body: JSON.stringify({ reminders: next }) });
+      if (!response.ok) throw new Error("save");
+    } catch {
+      setMailReminders(!next);
+      setMailError("Det gick inte att spara. Försök igen.");
+    }
+  }
 
   if (!user) return null;
 
   function methodLabel() {
     if (user?.method === "google") return "Google";
     if (user?.method === "apple") return "Apple";
-    return "Engångskod till e-post";
+    return "E-post och lösenord";
   }
 
   async function disconnectLocal() {
@@ -132,6 +163,23 @@ export function Settings() {
         <p className="text-sm text-soft">{user.email}</p>
         <p className="mt-1 text-sm text-soft">{methodLabel()}</p>
       </section>
+
+      {mailReminders !== null ? (
+        <section className="mt-6 rounded-3xl border border-line bg-card px-4 py-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-medium">E-post från Blixtbo</h2>
+              <p className="mt-0.5 text-sm text-soft">Påminnelser om köer och hyresvärdar skickas till {user.email}. Notiserna i appen finns kvar.</p>
+            </div>
+            <Switch on={mailReminders} label="Påminnelser på e-post" onClick={() => void toggleMailReminders()} />
+          </div>
+          {mailError ? (
+            <p className="mt-2 text-sm text-danger" role="alert">
+              {mailError}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
 
       <ul className="mt-6 divide-y divide-line overflow-hidden rounded-3xl border border-line bg-card">
         <li>

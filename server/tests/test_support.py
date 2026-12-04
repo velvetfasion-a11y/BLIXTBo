@@ -262,6 +262,7 @@ def test_mail_is_optional_and_omits_secrets(monkeypatch):
             sent.append(message.get_content())
 
     monkeypatch.setattr("blixtbo.support_mail.smtplib.SMTP", FakeSMTP)
+    monkeypatch.setattr("blixtbo.support_mail.smtplib.SMTP_SSL", FakeSMTP)  # GB-64: port 465 uses SSL
     quiet = client.post(
         "/support/tickets",
         json={"type": "support", "subject": "Filter", "message": "Områdesfiltret sparas inte"},

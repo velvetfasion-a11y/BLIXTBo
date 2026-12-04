@@ -21,10 +21,13 @@ export function Privacy() {
 
       <LegalSection title="Vilka uppgifter">
         <p>
+          <span className="font-medium text-ink">E-post och lösenord.</span> Skapar du konto med e-post tar vi emot e-postadressen och ett lösenord. Lösenordet hanteras av Google Firebase och sparas inte i klartext. Vi skickar ett mejl för att bekräfta adressen och, om du ber om det, ett mejl för att byta lösenord.
+        </p>
+        <p>
           <span className="font-medium text-ink">Google-konto.</span> När du loggar in med Google tar vi emot namn, e-postadress och kontots identifierare, så att vi kan skapa kontot och känna igen dig. Väljer du Apple i stället gäller samma sak för det Apple-konto du använder för inloggningen. Vi får inte tillgång till övriga delar av Google- eller Apple-kontot.
         </p>
         <p>
-          <span className="font-medium text-ink">Hyresvärdarnas inloggningar.</span> När du kopplar en hyresvärd sparas användarnamn och lösenord krypterat, så att Blixtbo kan bevaka kön och skicka ansökan. BankID sparas inte.
+          <span className="font-medium text-ink">Hyresvärdarnas inloggningar.</span> När du kopplar en hyresvärd loggar du in på hyresvärdens egen sida i ett fönster i Blixtbo. Fönstret är en webbläsare som körs på Blixtbos server, och det du skriver går direkt till hyresvärden. Blixtbo läser inte och sparar inte det du skriver, och sparar inga bilder av fönstret. När du är inloggad sparas bara inloggningen hos hyresvärden (en session eller ett token), krypterad, så att Blixtbo kan bevaka kön och skicka ansökan. Lösenordet du skriver i fönstret sparas inte. Om du i stället skriver in användarnamn och lösenord i Blixtbo, eller låter Blixtbo skapa ett konto åt dig hos HomeQ, sparas de krypterat och används bara för att logga in hos den hyresvärden. Fönstret och dess tillfälliga webbläsarprofil raderas när du är inloggad, efter 10 minuter utan aktivitet och efter högst 30 minuter. BankID startas eller sparas aldrig av Blixtbo. Hyresvärdar som kräver BankID loggar du in hos på din egen enhet.
         </p>
         <p>
           <span className="font-medium text-ink">Ansökningar.</span> Profilen du fyller i, till exempel yrke, inkomst, hushåll, brev och dokument, samt sparade sökningar, filter, ansökningar, meddelanden och notiser.
@@ -33,7 +36,7 @@ export function Privacy() {
           <span className="font-medium text-ink">Betalningar via Stripe.</span> Kortuppgifter hanteras av Stripe. Blixtbo lagrar inte hela kortnumret. Vi sparar kund- och prenumerationsidentitet hos Stripe, status, period och om en uppsägning är planerad, så att vi vet om Premium är igång.
         </p>
         <p>
-          <span className="font-medium text-ink">Supportärenden och chatt.</span> När du rapporterar en bugg, kontaktar support eller chattar i appen sparar vi typ, status, e-post, ämne, meddelande och en teknisk bilaga: appversion, sida, webbläsare och ditt användar-id. En skärmbild sparas bara om du bifogar den. En chatt som lämnas till en människa sparas med hela konversationen, även svar från support. Om e-post är inställt meddelas {SUPPORT_EMAIL}. Vi svarar inom 24 timmar.
+          <span className="font-medium text-ink">Supportärenden och chatt.</span> När du rapporterar en bugg, kontaktar support eller chattar i appen sparar vi typ, status, e-post, ämne, meddelande och en teknisk bilaga: appversion, sida, webbläsare och ditt användar-id. En skärmbild sparas bara om du bifogar den. En chatt som lämnas till en människa sparas med hela konversationen, även svar från support. Om e-post är inställt meddelas {SUPPORT_EMAIL}. Vi svarar så snart vi kan, oftast inom en arbetsdag.
         </p>
       </LegalSection>
 
@@ -48,6 +51,16 @@ export function Privacy() {
         </p>
         <p>
           Betalningar hanteras av Stripe. Inloggning och kontots uppgifter hanteras med Google Firebase. De behandlar uppgifterna för Blixtbos räkning för de delarna. En del av behandlingen kan ske utanför EU, med de skyddsåtgärder leverantörerna tillhandahåller för sådan överföring.
+        </p>
+      </LegalSection>
+
+      <LegalSection title="Cookies">
+        <p>
+          Blixtbo använder bara cookies och lagring som behövs för inloggning, inställningar och betalning. Ingen reklam och ingen spårning. Läs mer under{" "}
+          <a className="font-medium text-ink" href="/cookies">
+            Cookies
+          </a>
+          .
         </p>
       </LegalSection>
 

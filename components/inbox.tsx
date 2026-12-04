@@ -2,8 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import Link from "next/link";
 import { Countdown } from "@/components/countdown";
 import { EmptyState } from "@/components/ui";
+import { waitingConnections } from "@/lib/connection-wait";
 import { formatDateTime, relative } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Notice, NoticeKind } from "@/lib/types";
@@ -25,6 +27,7 @@ export function Inbox() {
   }, []);
 
   const offer = store.notifications.find((notice) => notice.deadlineAt && notice.title.startsWith("Grattis"));
+  const waiting = waitingConnections(store.connections, store.sources);
   const groups = group(store.notifications.filter((notice) => notice.id !== offer?.id));
 
   return (
@@ -40,6 +43,21 @@ export function Inbox() {
           </button>
         ) : null}
       </div>
+      {waiting.length > 0 ? (
+        <div className="mt-6 rounded-3xl border border-clay bg-card p-4" role="status">
+          <p className="text-sm font-semibold text-clay">Väntar på dig</p>
+          <ul className="mt-2 space-y-2">
+            {waiting.map((item) => (
+              <li key={item.sourceId} className="text-sm text-soft">
+                <span className="font-medium text-ink">{item.name}:</span> {item.reason}{" "}
+                <Link href={`/kopplingar?source=${item.sourceId}&intent=login`} className="font-medium text-pine underline">
+                  Logga in
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {offer?.deadlineAt ? (
         <button
           type="button"

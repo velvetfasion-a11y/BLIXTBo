@@ -145,11 +145,14 @@ export function Sheet({
   title,
   onClose,
   children,
+  wide = false,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: React.ReactNode;
+  /** GB-57: the live login shows a whole web page and needs more room on a computer. */
+  wide?: boolean;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -174,7 +177,10 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-paper px-5 pt-4 pb-6 shadow-2xl sm:max-w-md sm:rounded-3xl sm:p-6"
+        className={cx(
+          "relative max-h-[94dvh] w-full overflow-y-auto rounded-t-3xl bg-paper px-5 pt-4 pb-6 shadow-2xl sm:rounded-3xl sm:p-6",
+          wide ? "sm:max-w-3xl" : "sm:max-w-md",
+        )}
       >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line sm:hidden" />
         {children}

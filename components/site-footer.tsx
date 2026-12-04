@@ -2,10 +2,14 @@ import Link from "next/link";
 import { SUPPORT_EMAIL } from "@/lib/company";
 
 const LINKS = [
+  { href: "/priser", label: "Priser" },
   { href: "/guider", label: "Guider" },
-  { href: "/villkor", label: "Villkor" },
-  { href: "/integritet", label: "Integritet" },
   { href: "/hjalp", label: "Hjälp" },
+  { href: "/kontakt", label: "Kontakt" },
+  { href: "/villkor", label: "Villkor" },
+  { href: "/angerratt", label: "Ångerrätt" },
+  { href: "/integritet", label: "Integritet" },
+  { href: "/cookies", label: "Cookies" },
 ] as const;
 
 export function SiteFooter({ flush = false }: { flush?: boolean }) {

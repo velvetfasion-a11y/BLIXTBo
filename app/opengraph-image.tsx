@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "Blixtbo – lediga lägenheter i Stockholm. Bli först till kvarn.";
+export const alt = "Blixtbo – lediga hyreslägenheter. Bli först till kvarn.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -55,7 +55,7 @@ export default function OpenGraphImage() {
           >
             Se alla lediga lägenheter på ett ställe
           </div>
-          <div style={{ display: "flex", marginTop: 28, fontSize: 28, color: "#5C564E" }}>Hyresrätt i Stockholm</div>
+          <div style={{ display: "flex", marginTop: 28, fontSize: 28, color: "#5C564E" }}>Hyresrätter och förstahandskontrakt</div>
         </div>
       </div>
     ),

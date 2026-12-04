@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appleDisplayName, appleErrorMessage, googleErrorMessage, isMobileSafari, isPopupBlocked } from "../lib/firebase/google-browser.ts";
+import { appleDisplayName, appleErrorMessage, googleErrorMessage, isMobileSafari, isPopupBlocked, isStandaloneApp } from "../lib/firebase/google-browser.ts";
 
 const iphoneSafari = {
   userAgent:
@@ -82,4 +82,11 @@ test("Apple's name is kept from the first sign-in payload", () => {
   );
   assert.equal(appleDisplayName({ displayName: null, profile: { name: "Erik Ek" } }), "Erik Ek");
   assert.equal(appleDisplayName({ displayName: null, profile: { email: "a@icloud.com" } }), "");
+});
+
+test("a home-screen app is detected so sign-in keeps the redirect there", () => {
+  assert.equal(isStandaloneApp({ standalone: true }), true);
+  assert.equal(isStandaloneApp({ displayModeStandalone: true }), true);
+  assert.equal(isStandaloneApp({ standalone: false, displayModeStandalone: false }), false);
+  assert.equal(isStandaloneApp({}), false);
 });

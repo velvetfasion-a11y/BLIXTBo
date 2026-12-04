@@ -9,8 +9,8 @@ import { IconChevron } from "@/components/icons";
 import { LandlordIdentity } from "@/components/landlord-logo";
 import { ReviewApplicationAction } from "@/components/review-prompt";
 import { Button, Sheet } from "@/components/ui";
-import { asset } from "@/lib/asset";
-import { floorLabel, formatDate, formatDateTime, kr, rok } from "@/lib/format";
+import { ListingPhoto } from "@/components/listing-photo";
+import { floorLabel, formatDate, formatDateTime, kr, rentText, rok, sqmText } from "@/lib/format";
 import { useStore } from "@/lib/store";
 
 function OfferInner() {
@@ -50,7 +50,7 @@ function OfferInner() {
         Koll
       </button>
       <article className="enter mt-4 overflow-hidden rounded-[28px] border border-line bg-card">
-        <img src={asset(listing.photos[0])} alt="" className="h-56 w-full object-cover sm:h-72" />
+        <ListingPhoto src={listing.photos[0]} className="h-56 w-full object-cover sm:h-72" />
         <div className="space-y-6 p-5 sm:p-7">
           <div>
             <p className="text-sm font-medium text-pine">Erbjudande</p>
@@ -70,9 +70,9 @@ function OfferInner() {
           )}
           <Stage current={declined ? -1 : stage} declined={declined} />
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Fact label="Hyra" value={`${kr(listing.rent)}/mån`} />
-            <Fact label="Storlek" value={`${listing.sqm} m² · ${rok(listing.rooms)}`} />
-            <Fact label="Våning" value={floorLabel(listing.floor, listing.floors)} />
+            <Fact label="Hyra" value={`${rentText(listing)}/mån`} />
+            <Fact label="Storlek" value={`${sqmText(listing)} · ${rok(listing.rooms)}`} />
+            <Fact label="Våning" value={floorLabel(listing.floor, listing.floors, listing.floorKnown !== false)} />
             <Fact label="Kontrakt från" value={application.contractStart ? formatDate(application.contractStart) : formatDate(listing.moveIn)} />
           </dl>
           <section>

@@ -24,10 +24,66 @@ const NAV = [
   { href: "/admin/arenden", label: "Ärenden" },
 ];
 
+/** Only the owner's account may see the admin. Everyone else gets a plain "no access" page (the API answers 404). */
+function useOwnerAccess() {
+  const [state, setState] = useState<"checking" | "owner" | "denied">("checking");
+  useEffect(() => {
+    let alive = true;
+    let unsubscribe: (() => void) | undefined;
+    const check = async () => {
+      try {
+        const { supportFetch } = await import("@/lib/support-client");
+        const { response } = await supportFetch("/support/admin/summary");
+        if (alive) setState(response.ok ? "owner" : "denied");
+      } catch {
+        if (alive) setState("denied");
+      }
+    };
+    void (async () => {
+      try {
+        const firebase = await import("@/lib/firebase/client");
+        if (!firebase.firebaseConfigured()) return void check();
+        const { onAuthStateChanged } = await import("firebase/auth");
+        const auth = firebase.firebaseAuth();
+        // Signed out: nothing to ask the API, answer "no access" straight away.
+        unsubscribe = onAuthStateChanged(auth, (user) => {
+          if (!user) {
+            if (alive) setState("denied");
+            return;
+          }
+          void check();
+        });
+      } catch {
+        void check();
+      }
+    })();
+    return () => {
+      alive = false;
+      unsubscribe?.();
+    };
+  }, []);
+  return state;
+}
+
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const store = useStore();
-  if (!store.ready) return <Boot />;
+  const access = useOwnerAccess();
+  if (!store.ready || access === "checking") return <Boot />;
+  if (access === "denied") {
+    return (
+      <div className="grid min-h-dvh place-items-center bg-paper px-6">
+        <div className="max-w-sm text-center">
+          <Mark size={32} />
+          <h1 className="mt-4 font-serif text-3xl tracking-[-0.03em]">Ingen åtkomst</h1>
+          <p className="mt-3 text-sm leading-relaxed text-soft">Den här sidan är bara för Blixtbos ägare. Logga in med ägarkontot för att fortsätta.</p>
+          <Link href="/" className="mt-5 inline-flex h-11 items-center justify-center rounded-full bg-ink px-5 text-sm font-medium text-paper">
+            Till start
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-dvh bg-paper md:grid md:grid-cols-[220px_minmax(0,1fr)]">
@@ -84,8 +140,10 @@ export function AdminHome() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <p className="text-sm text-soft">Exempeldata, plus det som händer i den här webbläsaren</p>
-      <h1 className="mt-1 font-serif text-4xl tracking-[-0.03em]">Översikt</h1>
+      <h1 className="font-serif text-4xl tracking-[-0.03em]">Översikt</h1>
+      <LiveStats />
+      <p className="mt-8 text-sm font-medium">Exempeldata</p>
+      <p className="text-sm text-soft">Korten nedan är exempel plus det som händer i den här webbläsaren, inte riktiga siffror.</p>
       <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Hushåll i registret" value={String(store.directory.length)} detail={`${complete} med komplett profil`} />
         <Stat label="Ansökningar i registret" value={String(applications)} detail={median == null ? "Ingen session ännu" : `Median ${median} min till ansökan i sessionen`} />
@@ -553,5 +611,62 @@ export function AdminCompose() {
         </div>
       </aside>
     </div>
+  );
+}
+
+
+type LiveStatsData = {
+  users: number;
+  newUsers7d: number;
+  landlordLogins: Record<string, number>;
+  failedJobs24h: number;
+  openTickets: number;
+  clientErrors24h: number;
+  clientErrorSamples: { at: number; path: string; message: string }[];
+};
+
+/** Real numbers from the server (owner only). */
+function LiveStats() {
+  const [data, setData] = useState<LiveStatsData | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const { supportFetch } = await import("@/lib/support-client");
+        const { response, data: body } = await supportFetch("/support/admin/stats");
+        if (!alive) return;
+        if (response.ok) setData(body as LiveStatsData);
+        else setFailed(true);
+      } catch {
+        if (alive) setFailed(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (failed) return <p className="mt-4 text-sm text-danger">Riktiga siffror kunde inte hämtas.</p>;
+  if (!data) return <p className="mt-4 text-sm text-soft">Hämtar riktiga siffror…</p>;
+  const connected = data.landlordLogins?.active ?? 0;
+  return (
+    <section className="mt-4">
+      <p className="text-sm font-medium text-pine">Riktiga siffror</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Konton" value={String(data.users)} detail={`${data.newUsers7d} nya senaste 7 dagarna`} />
+        <Stat label="Kopplade hyresvärdar" value={String(connected)} detail={Object.entries(data.landlordLogins || {}).map(([key, value]) => `${key} ${value}`).join(", ") || "Inga"} />
+        <Stat label="Misslyckade jobb (24 h)" value={String(data.failedJobs24h)} detail="Worker-jobb med status failed" />
+        <Stat label="Fel i webbläsare (24 h)" value={String(data.clientErrors24h)} detail={`${data.openTickets} öppna supportärenden`} />
+      </div>
+      {data.clientErrorSamples?.length ? (
+        <ul className="mt-3 space-y-1 text-xs text-soft">
+          {data.clientErrorSamples.map((item) => (
+            <li key={`${item.at}-${item.message}`}>
+              {new Date(item.at * 1000).toLocaleString("sv-SE", { timeZone: "Europe/Stockholm" })} · {item.path} · {item.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
   );
 }

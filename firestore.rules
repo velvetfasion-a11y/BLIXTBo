@@ -1,9 +1,21 @@
 rules_version = '2';
 
+// Blixtbo. Each signed-in person reads and writes only users/{their uid}/...
+// Billing, reviews, landlord credentials and owner config are written by the server (Admin SDK) only.
+// Anything not matched below is closed (Firestore denies by default).
 service cloud.firestore {
   match /databases/{database}/documents {
+    // GB-55: a real person, not an anonymous session, and an e-post/lösenord account only after
+    // Firebase has confirmed the address (same rule as the API).
+    function realUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && (request.auth.token.firebase.sign_in_provider != 'password'
+          || request.auth.token.email_verified == true);
+    }
+
     function signedInAs(uid) {
-      return request.auth != null && request.auth.uid == uid;
+      return realUser() && request.auth.uid == uid;
     }
 
     function noBankId(data) {
@@ -19,38 +31,58 @@ service cloud.firestore {
       ]);
     }
 
+    // Storage abuse guard: a bounded number of fields per document (Firestore caps a document at 1 MiB).
+    function bounded(data) {
+      return data.keys().size() <= 60;
+    }
+
+    function okWrite(uid) {
+      return signedInAs(uid) && noBankId(request.resource.data) && bounded(request.resource.data);
+    }
+
+    // Fields only the server sets on the profile document.
+    function serverFields() {
+      return ['accountDeleted', 'role', 'admin', 'isAdmin', 'plan', 'entitlement', 'billing'];
+    }
+
     match /users/{uid} {
       allow read: if signedInAs(uid);
-      allow create, update: if signedInAs(uid) && noBankId(request.resource.data);
+      allow create: if okWrite(uid) && !request.resource.data.keys().hasAny(serverFields());
+      allow update: if okWrite(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverFields());
       allow delete: if signedInAs(uid);
 
       match /swipes/{swipeId} {
         allow read: if signedInAs(uid);
-        allow create, update: if signedInAs(uid) && noBankId(request.resource.data);
+        allow create, update: if okWrite(uid)
+          && request.resource.data.direction in ['yes', 'no']
+          && request.resource.data.listingId is string
+          && request.resource.data.listingId.size() > 0
+          && request.resource.data.listingId.size() <= 300;
         allow delete: if signedInAs(uid);
       }
 
       match /applications/{applicationId} {
         allow read: if signedInAs(uid);
-        allow create, update: if signedInAs(uid) && noBankId(request.resource.data);
+        allow create, update: if okWrite(uid);
         allow delete: if signedInAs(uid);
       }
 
       match /offers/{offerId} {
         allow read: if signedInAs(uid);
-        allow create, update: if signedInAs(uid) && noBankId(request.resource.data);
+        allow create, update: if okWrite(uid);
         allow delete: if signedInAs(uid);
       }
 
       match /queues/{queueId} {
         allow read: if signedInAs(uid);
-        allow create, update: if signedInAs(uid) && noBankId(request.resource.data);
+        allow create, update: if okWrite(uid);
         allow delete: if signedInAs(uid);
       }
 
       match /customLandlords/{landlordId} {
         allow read: if signedInAs(uid);
-        allow create, update: if signedInAs(uid) && noBankId(request.resource.data);
+        allow create, update: if okWrite(uid);
         allow delete: if signedInAs(uid);
       }
 
@@ -70,9 +102,9 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Limits and other owner settings. Clients may read the numbers; only the server writes.
+    // Limits and other owner settings. Signed-in clients may read the numbers; only the server writes.
     match /config/{document=**} {
-      allow read: if request.auth != null;
+      allow read: if realUser();
       allow write: if false;
     }
   }

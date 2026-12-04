@@ -9,6 +9,14 @@ export const PHOTO_EDGE = 0.28;
 
 export type Axis = "x" | "y" | null;
 
+/** Buttons and links on a swipe card must get the tap; the drag layer ignores them. Also handles a text node target. */
+export function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as Element & { parentElement?: Element | null };
+  const node = typeof el.closest === "function" ? el : el.parentElement;
+  return Boolean(node && typeof node.closest === "function" && node.closest("a, button"));
+}
+
 export type Gesture =
   | { type: "yes" }
   | { type: "no" }
@@ -145,4 +153,26 @@ export function exitDocumentFullscreen(
   } catch {
     /* The overlay still closes. */
   }
+}
+
+/** How long the swiped card takes to leave the screen (ms). Matches `.deck-card` in globals.css. */
+export const EXIT_MS = 260;
+
+/** How many cards the feed keeps mounted: the top card plus the ones waiting underneath. */
+export const STACK_SIZE = 3;
+
+/** Where a swiped card ends up: fully past the screen edge, in the swipe direction. */
+export function exitDistance(direction: "yes" | "no", viewportWidth: number) {
+  const distance = Math.max(560, Math.ceil(viewportWidth * 1.15));
+  return direction === "yes" ? distance : -distance;
+}
+
+/** 0 at rest, 1 once the card is dragged as far as the swipe threshold; drives the card underneath. */
+export function stackProgress(dx: number) {
+  return Math.max(0, Math.min(1, Math.abs(dx) / HORIZONTAL_THRESHOLD));
+}
+
+/** The cards to keep mounted, always keyed by listing id (never by position). */
+export function stackOf<T extends { id: string }>(listings: T[], size = STACK_SIZE): T[] {
+  return listings.slice(0, size);
 }

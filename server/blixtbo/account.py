@@ -310,6 +310,14 @@ def _delete_children(db: Session, user: User, *, jobs: str) -> None:
     query.delete(synchronize_session=False)
     if jobs == "all":
         db.query(Notice).filter_by(user_id=user.id).delete(synchronize_session=False)
+    from blixtbo.bostadsbot import purge_bot  # GB-59bot: queues, drafts and grants go with the account
+
+    if jobs == "all":
+        purge_bot(db, user.id)
+    else:
+        from blixtbo.bostadsbot_models import BotConnectedAccount
+
+        db.query(BotConnectedAccount).filter_by(user_id=user.id).delete(synchronize_session=False)
 
 
 def _finish(journal: DeletionJournal) -> None:
@@ -349,6 +357,9 @@ def _delete_account(db: Session, journal: DeletionJournal, user: User | None, ui
     delete_sql_reviews(db, user_id=user.id if user is not None else "", firebase_uid=uid)
     if user is not None and user.auth_method != "deleted":
         purge_support(db, user_id=user.id, firebase_uid=uid, emails={_personal_email(user.email)})
+        from blixtbo.bostadsbot import purge_bot
+
+        purge_bot(db, user.id)
         _tombstone(user)
     else:
         purge_support(db, firebase_uid=uid)

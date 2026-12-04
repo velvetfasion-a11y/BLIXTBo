@@ -36,6 +36,7 @@ def notice(code: str | None, name: str, detail: str = "") -> tuple[str, str]:
         "queue_action": (f"Kön hos {name} behöver dig", detail or f"Logga in hos {name} och förnya kön. Blixtbo gör inte det åt dig."),
         "queue_ok": (f"Kön hos {name} är kollad", f"Sessionen hos {name} fungerar. Kön behöver inget extra just nu."),
         "logged_in": (f"{name} är kopplat", f"Inloggningen hos {name} fungerar."),
+        "listing_gone": (f"Lägenheten finns inte kvar hos {name}", f"{name} visar inte lägenheten längre. Inget skickades."),
         "created": (f"Konto skapat hos {name}", detail or f"Kontot hos {name} är skapat."),
     }
     if code in table:

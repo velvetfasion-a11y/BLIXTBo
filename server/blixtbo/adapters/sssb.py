@@ -79,9 +79,41 @@ def login(client: httpx.Client, secret: dict, guard: SiteGuard | None = None, *,
     return finished("SSSB är kopplat", "Inloggningen hos SSSB fungerar.", "logged_in")
 
 
+def _flat_number(payload: dict) -> str:
+    """The flat's own number (objektNr, e.g. 3622-9905-002) from the listing id `sssb-3622-9905-002`."""
+    listing_id = str(payload.get("listing_id") or "")
+    return listing_id[len("sssb-"):] if listing_id.startswith("sssb-") else ""
+
+
+def _fresh_refid(client: httpx.Client, payload: dict, guard: SiteGuard | None) -> tuple[str, bool]:
+    """GB-64: SSSB's refid changes on every fetch, so an application that waited in the queue holds a dead one.
+    Look the flat up by its number in the public list right now. Returns (refid, list_read_ok)."""
+    number = _flat_number(payload)
+    if not number:
+        return "", False
+    try:
+        response = request(client, "GET", LIST_URL, guard, headers={"Accept": "*/*"}, follow_redirects=False)
+        if response.status_code != 200 or captcha(response.status_code, response.text):
+            return "", False
+        rows = parse_widgets(response.text)
+    except RobotsBlocked:
+        return "", False
+    except Exception:
+        return "", False
+    for row in rows:
+        if row.get("id") == f"sssb-{number}":
+            return str(row.get("refid") or ""), True
+    return "", bool(rows)
+
+
 def _interest(client: httpx.Client, payload: dict, guard: SiteGuard | None, cookie: str = "") -> StepResult:
     refid = str(payload.get("refid") or "")
     url = str(payload.get("listing_url") or "")
+    fresh, list_ok = _fresh_refid(client, payload, guard)
+    if fresh:
+        refid, url = fresh, f"{ORIGIN}/lediga-bostader/lagenhet/?refid={fresh}"
+    elif list_ok:
+        return StepResult(ok=False, error="listing_gone", title="Lägenheten finns inte kvar hos SSSB", body="SSSB visar inte lägenheten längre. Inget skickades.", pause=False)
     if not url and refid:
         url = f"{ORIGIN}/lediga-bostader/lagenhet/?refid={refid}"
     if not url:
@@ -186,38 +218,77 @@ def session(client: httpx.Client, cookie: str, kind: str, payload: dict, guard: 
     return finished("SSSB är kopplat", "Sessionen fungerar.", "logged_in")
 
 
+# GB-62: the public list of free flats, the same JSONP call SSSB's own "Lediga bostäder" page makes.
+LIST_URL = WIDGETS + "?callback=blixtbo&widgets%5B%5D=objektlistabilder%40lagenheter"
+LIST_KEY = "objektlistabilder@lagenheter"
+
+
+def _digits(value) -> int:
+    text = re.sub(r"[^0-9]", "", str(value or "").split(",")[0])
+    return int(text) if text else 0
+
+
+def _refid(row: dict) -> str:
+    if row.get("refid"):
+        return str(row["refid"])
+    match = re.search(r"refid=([A-Za-z0-9]+)", str(row.get("detaljUrl") or ""))
+    return match.group(1) if match else ""
+
+
 def parse_widgets(text: str) -> list[dict]:
+    import json
+
     raw = text.strip()
     if raw.startswith("{") or raw.startswith("["):
-        import json
-
         data = json.loads(raw)
     else:
         match = re.search(r"\((\{.*\})\)\s*;?\s*$", raw, flags=re.S)
         if not match:
             return []
-        import json
-
         data = json.loads(match.group(1))
-    rows = data.get("lagenheter") if isinstance(data, dict) else data
+    if isinstance(data, dict) and isinstance(data.get("data"), dict) and isinstance(data["data"].get(LIST_KEY), list):
+        rows = data["data"][LIST_KEY]
+    else:
+        rows = data.get("lagenheter") if isinstance(data, dict) else data
     found = []
     for row in rows or []:
-        if not isinstance(row, dict) or not row.get("refid"):
+        if not isinstance(row, dict):
             continue
-        found.append(
-            {
-                "id": f"sssb-{row.get('refid')}",
-                "source_id": "sssb",
-                "refid": str(row.get("refid")),
-                "address": str(row.get("adress") or row.get("address") or "Studentbostad"),
-                "area": str(row.get("omrade") or ""),
-                "city": str(row.get("stad") or "Stockholm"),
-                "rent": int(row.get("hyra") or 0),
-                "sqm": int(row.get("yta") or 0),
-                "rooms": int(row.get("rum") or 1),
-                "floor": int(row.get("vaning") or 0),
-                "landlord": "SSSB",
-                "url": f"{ORIGIN}/lediga-bostader/lagenhet/?refid={row.get('refid')}",
-            }
-        )
+        refid = _refid(row)
+        if not refid:
+            continue
+        # refid changes on every fetch (session-bound); objektNr (e.g. 3622-9905-002) is the flat's own number.
+        stable = re.sub(r"[^0-9A-Za-z-]", "", str(row.get("objektNr") or "")) or refid
+        item = {
+            "id": f"sssb-{stable}",
+            "source_id": "sssb",
+            "refid": refid,
+            "address": str(row.get("adress") or row.get("address") or "Studentbostad").split(" / ")[0].strip(),
+            "area": str(row.get("omrade") or ""),
+            "city": str(row.get("stad") or row.get("ort") or "Stockholm"),
+            "rent": _digits(row.get("hyra")),
+            "sqm": _digits(row.get("yta")),
+            "rooms": max(1, _digits(str(row.get("typ") or row.get("rum") or "1").split(" ")[0])),
+            "landlord": "SSSB",
+            "url": f"{ORIGIN}/lediga-bostader/lagenhet/?refid={refid}",
+            "move_in": str(row.get("inflyttningDatum") or "").strip(),
+            "housing_type": str(row.get("typOvergripande") or row.get("typ") or "").strip(),
+            "special": ["student"],
+            "contract": "tillsvidare",
+            "queue_type": "kotid",
+            "queue": "SSSB:s kö (kreditdagar)",
+        }
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(row.get("publiceratDatum") or "")):
+            item["published_at"] = str(row["publiceratDatum"])
+        if row.get("vaning") not in (None, ""):
+            item["floor"] = _digits(row.get("vaning"))
+        photos = [str(p.get("url")) for p in (row.get("bilder") or []) if isinstance(p, dict) and p.get("url")]
+        if isinstance(row.get("bild"), dict) and row["bild"].get("url"):
+            photos.insert(0, str(row["bild"]["url"]))
+        item["photos"] = ["https:" + p if p.startswith("//") else p for p in photos]
+        features = [str(e.get("beskrivningKort") or "").strip() for e in (row.get("egenskaper") or []) if isinstance(e, dict)]
+        item["features"] = [f for f in features if f]
+        if str(row.get("hiss") or "").lower() == "ja":
+            item["amenities"] = ["elevator"]
+        found.append(item)
     return found

@@ -538,7 +538,7 @@ def test_mail_disabled_and_one_digest_per_day(monkeypatch, caplog):
             sent.append(("login", user_name))
 
         def send_message(self, message):
-            sent.append(("message", message["To"], message.get_content()))
+            sent.append(("message", message["To"], message.get_body(("plain",)).get_content()))
 
     monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
     monkeypatch.setenv("SMTP_PORT", "465")

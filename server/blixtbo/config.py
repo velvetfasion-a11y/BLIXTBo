@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     support_ticket_limit: int = 5
     support_chat_limit: int = 20
+    # GB-56: geocode listings that arrive without coordinates (OpenStreetMap Nominatim, 1 request/second, cached).
+    geocode_enabled: bool = True
+    # Switch for the public HomeQ search that feeds the listing snapshot. Their terms need a written agreement
+    # for automated reads; set HOMEQ_PUBLIC_LISTINGS=0 to stop reading it.
+    homeq_public_listings: bool = True
+    # GB-64: the HomeQ floor/date lookups run in the worker. Set DETAILS_IN_API=1 only to run them in the API again.
+    details_in_api: bool = False
 
     def kek_bytes(self) -> bytes:
         if not self.worker_kek:

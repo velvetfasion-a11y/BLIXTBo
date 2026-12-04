@@ -8,7 +8,7 @@ import { Wordmark } from "@/components/mark";
 const roboto = Roboto({ weight: "500", subsets: ["latin"], display: "swap" });
 
 export type AuthMode = "login" | "signup";
-export type AuthView = "credentials" | "forgot" | "forgotSent";
+export type AuthView = "credentials" | "forgot" | "forgotSent" | "verify";
 export type AuthProviderName = "google" | "apple";
 
 export type AuthErrors = {
@@ -43,6 +43,13 @@ type AuthCardProps = {
   onBack: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onProvider: (provider: AuthProviderName) => void;
+  /** GB-53b: e-post + lösenord is shown only when it creates a real account (Firebase provider on). */
+  emailLogin?: boolean;
+  /** GB-54: confirmation step after e-post sign-up. */
+  notice?: string;
+  onVerified?: () => void;
+  onResend?: () => void;
+  onOtherEmail?: () => void;
 };
 
 const cardClass =
@@ -60,6 +67,12 @@ function copyFor(mode: AuthMode, view: AuthView) {
     return {
       title: "Återställ lösenord",
       subtitle: "Skriv e-postadressen som hör till kontot.",
+    };
+  }
+  if (view === "verify") {
+    return {
+      title: "Bekräfta din e-post",
+      subtitle: "Öppna länken vi skickade. Sedan är kontot klart.",
     };
   }
   if (view === "forgotSent") {
@@ -105,8 +118,50 @@ export function AuthCard(props: AuthCardProps) {
         <p className="mx-auto mt-2 min-h-12 max-w-[34ch] text-sm leading-6 text-soft">{heading.subtitle}</p>
       </header>
 
+      {props.view === "verify" ? (
+        <div className="mt-6 space-y-3">
+          <p className="text-center text-sm leading-6 text-ink">
+            Vi har skickat ett mejl till <span className="font-medium">{props.email}</span>. Tryck på länken i mejlet och kom sedan tillbaka hit. Hittar du det inte, titta i skräpposten.
+          </p>
+          {props.notice ? (
+            <p className="text-center text-sm leading-5 text-pine" role="status">
+              {props.notice}
+            </p>
+          ) : null}
+          {props.formError ? (
+            <p className="text-center text-sm leading-5 text-danger" role="alert">
+              {props.formError}
+            </p>
+          ) : null}
+          <button type="button" className={primaryButtonClass} disabled={busy} aria-busy={props.submitting} onClick={props.onVerified}>
+            {props.submitting ? (
+              <>
+                <Spinner />
+                Kontrollerar…
+              </>
+            ) : (
+              "Jag har bekräftat"
+            )}
+          </button>
+          <p className="text-center text-sm text-soft">
+            <button type="button" className={textActionClass} disabled={busy} onClick={props.onResend}>
+              Skicka mejlet igen
+            </button>
+            <span className="px-2 text-faint" aria-hidden>
+              ·
+            </span>
+            <button type="button" className={textActionClass} disabled={busy} onClick={props.onOtherEmail}>
+              Använd en annan e-post
+            </button>
+          </p>
+        </div>
+      ) : null}
+
       {props.view === "forgotSent" ? (
         <div className="mt-6">
+          <p className="mb-4 text-center text-sm leading-6 text-soft" role="status">
+            Hittar du inte mejlet? Kolla skräpposten.
+          </p>
           <button type="button" className={primaryButtonClass} onClick={props.onBack}>
             Tillbaka till inloggning
           </button>
@@ -169,6 +224,8 @@ export function AuthCard(props: AuthCardProps) {
             </p>
           ) : null}
 
+          {props.emailLogin ? (
+          <>
           <div className="mt-5 flex items-center gap-3">
             <span className="h-px flex-1 bg-line" aria-hidden />
             <span className="text-sm text-soft">eller</span>
@@ -237,6 +294,8 @@ export function AuthCard(props: AuthCardProps) {
               )}
             </button>
           </form>
+          </>
+          ) : null}
 
           <p className="mt-3 text-center text-sm leading-6 text-soft">
             {props.mode === "login" ? "Inget konto än?" : "Har du redan ett konto?"}{" "}
@@ -403,7 +462,7 @@ function RevealButton({
   );
 }
 
-function ProviderButton({
+export function ProviderButton({
   provider,
   label,
   pendingLabel,

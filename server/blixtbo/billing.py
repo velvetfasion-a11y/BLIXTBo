@@ -215,6 +215,9 @@ def entitlement_from_subscription(subscription: dict) -> dict:
     }
     if status in ("canceled", "incomplete_expired", "unpaid"):
         return {**base, "plan": "free", "status": "canceled", "autoApply": False}
+    if status == "past_due":
+        # A renewal charge failed. Stripe retries; Premium is off until a payment goes through.
+        return {**base, "plan": "free", "status": "past_due", "autoApply": False}
     if paused or status == "paused":
         return {**base, "plan": "premium", "status": "paused", "autoApply": False}
     if status == "trialing":
@@ -229,13 +232,32 @@ def subscription_view(subscription: dict | None) -> dict:
     if not subscription:
         return {"plan": "free", "status": "free", "cancelAtPeriodEnd": False, "currentPeriodEnd": None, "trial": False}
     entitlement = entitlement_from_subscription(subscription)
+    started = subscription.get("start_date") or subscription.get("created")
+    withdraw_until = None
+    if isinstance(started, (int, float)) and started > 0 and entitlement["status"] in ("active", "paused", "past_due"):
+        end = int(started) + WITHDRAWAL_DAYS * 86400
+        if end > datetime.now(timezone.utc).timestamp():
+            withdraw_until = datetime.fromtimestamp(end, timezone.utc).isoformat()
     return {
         "plan": entitlement["plan"],
         "status": entitlement["status"],
         "cancelAtPeriodEnd": bool(entitlement.get("cancelAtPeriodEnd")),
         "currentPeriodEnd": entitlement.get("currentPeriodEnd"),
         "trial": bool(entitlement.get("trial")),
+        "withdrawUntil": withdraw_until,
     }
+
+
+WITHDRAWAL_DAYS = 14
+
+
+def within_withdrawal(subscription: dict, now: float | None = None) -> bool:
+    """Lag (2005:59): 14 days from the day the agreement was made (when Premium started)."""
+    started = subscription.get("start_date") or subscription.get("created")
+    if not isinstance(started, (int, float)) or started <= 0:
+        return False
+    now = datetime.now(timezone.utc).timestamp() if now is None else now
+    return now <= int(started) + WITHDRAWAL_DAYS * 86400
 
 
 def schedule_cancel(stripe, subscription: dict) -> dict:

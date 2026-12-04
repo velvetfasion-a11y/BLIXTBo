@@ -703,6 +703,7 @@ function openGraph(title: string, description: string, url: string, type: "websi
     url,
     title,
     description,
+    images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "Blixtbo" }],
     ...(type === "article" ? { publishedTime: GUIDE_UPDATED, modifiedTime: GUIDE_UPDATED } : {}),
   };
 }
@@ -716,7 +717,7 @@ export function guidesIndexMetadata(): Metadata {
     description,
     alternates: { canonical: "/guider" },
     openGraph: openGraph(`${title} | Blixtbo`, description, "/guider", "website"),
-    twitter: { card: "summary_large_image", title: `${title} | Blixtbo`, description },
+    twitter: { card: "summary_large_image", title: `${title} | Blixtbo`, description, images: ["/opengraph-image"] },
   };
 }
 

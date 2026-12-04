@@ -1,5 +1,14 @@
 import { type FirebaseApp, getApp, getApps, initializeApp } from "firebase/app";
-import { type Auth, connectAuthEmulator, getAuth } from "firebase/auth";
+import {
+  type Auth,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  connectAuthEmulator,
+  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
+} from "firebase/auth";
 import { type Firestore, connectFirestoreEmulator, getFirestore } from "firebase/firestore";
 
 const config = {
@@ -34,8 +43,27 @@ function app(): FirebaseApp {
 let authEmulator = false;
 let firestoreEmulator = false;
 
+let authInstance: Auth | null = null;
+
+/**
+ * Local persistence is listed first on purpose: the session has to survive the full-page
+ * redirect to Google and back (iOS Safari and home-screen apps lose sessionStorage and
+ * flaky IndexedDB). Firebase still finds a user saved earlier in IndexedDB and keeps it.
+ */
+function createAuth(): Auth {
+  const current = app();
+  try {
+    return initializeAuth(current, {
+      persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(current);
+  }
+}
+
 export function firebaseAuth(): Auth {
-  const auth = getAuth(app());
+  const auth = (authInstance ??= createAuth());
   if (usingEmulators() && !authEmulator) {
     connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
     authEmulator = true;

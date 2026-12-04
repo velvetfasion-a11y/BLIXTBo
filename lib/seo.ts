@@ -1,16 +1,32 @@
 import { premiumPriceKr } from "@/lib/billing";
 
+import type { Metadata } from "next";
+
 export const SITE_URL = "https://blixtbo.se";
 
-export const HOME_TITLE = "Blixtbo: Lediga lägenheter i Stockholm – bli först till kvarn";
+/** The shared preview image (app/opengraph-image.tsx). Pages that set their own openGraph must repeat it. */
+export const OG_IMAGES = [{ url: "/opengraph-image", width: 1200, height: 630, alt: "Blixtbo" }];
+
+/** Metadata for a public page: title, description, canonical, Open Graph and Twitter with the shared image. */
+export function publicPageMetadata(path: string, title: string, description: string): Metadata {
+  return {
+    title,
+    description,
+    alternates: { canonical: path },
+    openGraph: { type: "website", locale: "sv_SE", siteName: "Blixtbo", url: path, title: `${title} | Blixtbo`, description, images: OG_IMAGES },
+    twitter: { card: "summary_large_image", title: `${title} | Blixtbo`, description, images: OG_IMAGES.map((image) => image.url) },
+  };
+}
+
+export const HOME_TITLE = "Blixtbo: Lediga hyreslägenheter – bli först till kvarn";
 
 export const HOME_DESCRIPTION =
-  "Se lediga hyresrätter och förstahandskontrakt i Stockholm på ett ställe. Blixtbo bevakar annonserna och köerna, så att du kan bli först till kvarn.";
+  "Se lediga hyresrätter och förstahandskontrakt på ett ställe. Blixtbo bevakar hyresvärdarnas annonser och köer, så att du kan bli först till kvarn.";
 
 export const HOME_H1 = "Se alla lediga lägenheter på ett ställe – och bli först till kvarn";
 
 export const HOME_SUBLINE =
-  "Blixtbo bevakar hyresvärdarnas annonser och bostadsköer åt dig. Ett svep, så skickas din ansökan innan de andra hunnit läsa klart.";
+  "Blixtbo samlar lediga hyresrätter från Bostadsförmedlingen, HomeQ och SSSB. Svep ja, så skickar Blixtbo ansökan från ditt eget konto hos hyresvärden – och du ser om den är köad, skickad eller väntar på dig.";
 
 export const HOME_SECTIONS = [
   {
@@ -19,18 +35,19 @@ export const HOME_SECTIONS = [
   },
   {
     title: "Ansök direkt – utan att fylla i allt om och om igen",
-    body: "Du fyller i din profil en gång: yrke, inkomst, hushåll, personligt brev och dokument. Ett svep på en ledig lägenhet skickar ansökan med samma profil. Hyresvärden bestämmer vem som får lägenheten och skriver kontraktet med dig. Blixtbo gör att du kan bli först till kvarn.",
+    body: "Du kopplar ditt konto hos hyresvärden en gång. När du sveper ja köar Blixtbo ansökan och skickar den från ditt konto, och du får en notis när hyresvärden har tagit emot den. Kräver hyresvärden BankID loggar du in hos dem själv, på din egen telefon – då står ansökan som ”Väntar på dig” tills du gjort det. Hyresvärden bestämmer vem som får lägenheten och skriver kontraktet med dig.",
   },
   {
-    title: "Hyresrätter i Stockholm, där du vill bo",
-    body: "Bevaka innerstan, Gärdet och Hjorthagen, Hammarby Sjöstad, Liljeholmen, Solna och Sundbyberg. Välj max hyra och våning, så får du bara lägenheter som passar.",
+    title: "Hyresrätter där du vill bo",
+    body: "Välj län, kommuner och områden i hela Sverige, hyra, storlek och våning. Sortera på nyast, pris, storlek eller avstånd till centrum, så får du bara lägenheter som passar.",
   },
 ] as const;
 
 export const HOME_STEPS = [
   "Välj område, hyra och storlek.",
   "Fyll i din profil en gång.",
-  "Svep på en ledig lägenhet för att skicka ansökan.",
+  "Koppla ditt konto hos hyresvärden, till exempel HomeQ eller Bostadsförmedlingen.",
+  "Svep ja – Blixtbo skickar ansökan från ditt konto.",
   "Följ ansökningar och köer under Koll.",
 ] as const;
 
@@ -45,34 +62,34 @@ export function homeFaqs(): FaqItem[] {
   const price = premiumPriceKr();
   return [
     {
-      question: "Var hittar jag lediga lägenheter i Stockholm?",
+      question: "Var hittar jag lediga hyreslägenheter?",
       answer:
-        "Hyresvärdarna annonserar på sina egna sidor, hos Bostadsförmedlingen och på andra portaler. Blixtbo bevakar annonserna åt dig och visar nya lägenheter som matchar dina val, så du slipper kolla flera ställen själv.",
+        "Hyresvärdarna annonserar på sina egna sidor, hos Bostadsförmedlingen och på andra portaler. Blixtbo visar lediga lägenheter från Bostadsförmedlingen, HomeQ och SSSB på ett ställe, med de val du gjort, så du slipper kolla flera ställen själv.",
     },
     {
-      question: "Hur får jag ett förstahandskontrakt i Stockholm?",
+      question: "Hur får jag ett förstahandskontrakt?",
       answer:
-        "De flesta förstahandskontrakt går via bostadskö, lottning eller först till kvarn. Ställ dig i köerna, bevaka nya annonser och ansök snabbt. Blixtbo hjälper dig bevaka köer och skicka ansökan snabbt. Hyresvärden väljer själv vem som får kontraktet.",
+        "De flesta förstahandskontrakt går via bostadskö, lottning eller först till kvarn. Ställ dig i köerna, bevaka nya annonser och ansök snabbt. Blixtbo hjälper dig bevaka köer och skickar ansökan från ditt kopplade konto när du sveper ja. Hyresvärden väljer själv vem som får kontraktet.",
     },
     {
-      question: "Kan jag hyra en lägenhet i Stockholm utan kö?",
+      question: "Kan jag hyra en lägenhet utan kö?",
       answer:
         "Ja, en del hyresvärdar delar ut lägenheter genom först till kvarn eller lottning, då spelar kötiden ingen roll. Blixtbo tar inte bort köer, men hjälper dig att hinna med de lägenheter som går utan kö.",
     },
     {
-      question: "Hur fungerar bostadskön i Stockholm?",
+      question: "Hur fungerar bostadsköer?",
       answer:
-        "Du samlar kötid, oftast en dag per dag, hos Bostadsförmedlingen och hos andra hyresvärdar. Kötiden räknas först när du står i kön, och den kan försvinna om du inte förnyar medlemskapet. Blixtbo visar när en kö behöver förnyas.",
+        "Du samlar kötid, oftast en dag per dag, hos kommunala bostadsförmedlingar, till exempel Bostadsförmedlingen i Stockholm, och hos andra hyresvärdar. Kötiden räknas först när du står i kön, och den kan försvinna om du inte förnyar medlemskapet. Blixtbo visar när en kö behöver förnyas.",
     },
     {
-      question: "Hur lång tid tar det att få lägenhet i Stockholm?",
+      question: "Hur lång tid tar det att få en hyreslägenhet?",
       answer:
         "Det varierar mycket. Förstahandskontrakt via kö kan ta flera år, men ansökningar utan kö går på dagar. Många annonser är borta efter några dagar, så snabb ansökan ökar chansen.",
     },
     {
       question: "Är Blixtbo en hyresvärd eller en bostadsförmedling?",
       answer:
-        "Nej. Blixtbo äger inga lägenheter och förmedlar inte kontrakt. Vi bevakar hyresvärdarnas annonser och skickar din ansökan åt dig. Du skriver kontrakt direkt med hyresvärden.",
+        "Nej. Blixtbo äger inga lägenheter och förmedlar inte kontrakt. Vi visar hyresvärdarnas annonser och skickar din ansökan från ditt eget konto hos hyresvärden när du sveper ja. Du skriver kontrakt direkt med hyresvärden.",
     },
     {
       question: "Kan jag hyra lägenhet utan inkomst?",
@@ -85,7 +102,7 @@ export function homeFaqs(): FaqItem[] {
     },
     {
       question: "Vilka områden kan jag söka i?",
-      answer: "Innerstan, Gärdet och Hjorthagen, Hammarby Sjöstad, Liljeholmen, Solna och Sundbyberg. Fler områden kommer.",
+      answer: "Du kan välja län, kommuner och områden i hela Sverige. Annonserna kommer från Bostadsförmedlingen i Stockholm, SSSB (studentbostäder i Stockholm) och HomeQ (hela Sverige). Fler källor läggs till när deras villkor tillåter det. Filtret visar hur många bostäder som finns i varje län.",
     },
     {
       question: "Vad är skillnaden mellan första och andra hand?",
@@ -95,7 +112,7 @@ export function homeFaqs(): FaqItem[] {
   ];
 }
 
-export const PUBLIC_PATHS = ["/", "/hjalp", "/villkor", "/integritet"] as const;
+export const PUBLIC_PATHS = ["/", "/priser", "/hjalp", "/kontakt", "/villkor", "/angerratt", "/integritet", "/cookies"] as const;
 
 export const PRIVATE_PATHS = [
   "/api",
@@ -112,6 +129,8 @@ export const PRIVATE_PATHS = [
   "/filter",
   "/kopplingar",
   "/notiser",
+  "/bot",
+  "/bostadsratter",
 ] as const;
 
 export function organizationJsonLd() {

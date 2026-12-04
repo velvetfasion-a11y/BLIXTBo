@@ -458,6 +458,12 @@ const LISTINGS: SeedListing[] = [
   homeqApplied("hq-ring", "Ringvägen 102", "Södermalm", "Stockholm", 11250, 44, 2, "05", 60 * 24 * 14),
 ];
 
+export const SEED_LISTING_IDS = new Set(LISTINGS.map((item) => item.id));
+
+export function isSeedListing(listing: { id: string }) {
+  return SEED_LISTING_IDS.has(listing.id);
+}
+
 function homeqApplied(
   id: string,
   address: string,
@@ -526,6 +532,7 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     acceptsCookie: true,
     loginUrl: "https://minasidor.wahlinfastigheter.se/mina-sidor/logga-in",
+    signupUrl: "https://minasidor.wahlinfastigheter.se/mina-sidor/registrering-sokande",
     usernameLabel: "Användarnamn",
   },
   {
@@ -541,9 +548,10 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     acceptsCookie: true,
     loginUrl: "https://mitt.heimstaden.com/Account/Login",
+    signupUrl: "https://mitt.heimstaden.com/mina-sidor/registrering-sokande",
     usernameLabel: "Användarnamn",
   },
-  { id: "akelius", name: "Akelius", kind: "Hyresvärd", blurb: "Svenska hyresannonser publiceras inte här. Mina sidor är för hyresgäster.", syncMin: 190, health: "delayed", requiresBankId: false },
+  { id: "akelius", name: "Akelius", kind: "Hyresvärd", blurb: "Svenska hyresannonser publiceras inte här. Mina sidor är för hyresgäster.", syncMin: 190, health: "delayed", requiresBankId: false, siteUrl: "https://www.akelius.com/sv" },
   {
     id: "qasa",
     name: "Qasa",
@@ -557,6 +565,7 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     messageApply: true,
     loginUrl: "https://qasa.com/se/sv/login",
+    signupUrl: "https://qasa.com/se/sv/login",
     usernameLabel: "E-post",
   },
   {
@@ -571,9 +580,10 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     acceptsCookie: true,
     bindingApply: true,
     loginUrl: "https://bostad.stockholm.se/minasidor/login/",
+    signupUrl: "https://bostad.stockholm.se/minasidor/login/registrera/valj/",
   },
-  { id: "boplats", name: "Boplats Göteborg", kind: "Kommunal kö", blurb: "Göteborgs bostadskö.", syncMin: 27, health: "ok", requiresBankId: true },
-  { id: "boplatssyd", name: "Boplats Syd", kind: "Kommunal kö", blurb: "Malmö och sydvästra Skåne.", syncMin: 35, health: "ok", requiresBankId: true },
+  { id: "boplats", name: "Boplats Göteborg", kind: "Kommunal kö", blurb: "Göteborgs bostadskö.", syncMin: 27, health: "ok", requiresBankId: true, siteUrl: "https://boplats.se/", signupUrl: "https://boplats.se/registrera/valj" },
+  { id: "boplatssyd", name: "Boplats Syd", kind: "Kommunal kö", blurb: "Malmö och sydvästra Skåne.", syncMin: 35, health: "ok", requiresBankId: true, siteUrl: "https://www.boplatssyd.se/", signupUrl: "https://www.boplatssyd.se/mypages/app/registrationselection" },
   {
     id: "uppsala",
     name: "Uppsala Bostadsförmedling",
@@ -587,9 +597,10 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     acceptsCookie: true,
     loginUrl: "https://www.bostad.uppsala.se/mypages/app/login",
+    signupUrl: "https://www.bostad.uppsala.se/mypages/app/registrationselection",
     usernameLabel: "Användarnamn",
   },
-  { id: "wallenstam", name: "Wallenstam", kind: "Hyresvärd", blurb: "Egna bostäder, ofta via HomeQ.", syncMin: 9, health: "ok", requiresBankId: false },
+  { id: "wallenstam", name: "Wallenstam", kind: "Hyresvärd", blurb: "Egna bostäder, ofta via HomeQ.", syncMin: 9, health: "ok", requiresBankId: false, siteUrl: "https://www.wallenstam.se/sv/", signupUrl: "https://www.wallenstam.se/sv/mina-sidor/registrering/" },
   {
     id: "stena",
     name: "Stena Fastigheter",
@@ -603,6 +614,7 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     acceptsCookie: true,
     loginUrl: "https://minasidor.stenafastigheter.se/login/",
+    signupUrl: "https://minasidor.stenafastigheter.se/login/",
     usernameLabel: "E-post",
   },
   {
@@ -618,6 +630,7 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     acceptsCookie: true,
     loginUrl: "https://minasidor.sssb.se/login/",
+    signupUrl: "https://minasidor.sssb.se/login/registrering/registrering-kontakt/",
     usernameLabel: "Användarnamn",
   },
   {
@@ -633,6 +646,7 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     acceptsCookie: true,
     loginUrl: "https://minasidor.rikshem.se/mina-sidor/logga-in/",
+    signupUrl: "https://minasidor.rikshem.se/mina-sidor/registrera-dig",
     usernameLabel: "Användarnamn",
   },
   {
@@ -648,6 +662,7 @@ export const SOURCE_SEED: Omit<Source, "enabled">[] = [
     canCreate: false,
     acceptsCookie: true,
     loginUrl: "https://minasidor.victoriahem.se/Account/Login",
+    signupUrl: "https://minasidor.victoriahem.se/mina-sidor/registrera-dig",
     usernameLabel: "Användarnamn",
   },
 ];
@@ -840,19 +855,10 @@ export function createLoggedOut(now = Date.now()): Persisted {
     queues: [],
     notifications: [],
     dismissed: [],
-    listings: stamp(LISTINGS, now),
+    listings: [],
     sources: sources(),
     customLandlords: [],
-    pushes: [
-      {
-        id: "p-seed",
-        title: "En tvåa dök upp på Södermalm",
-        body: "Blekingegatan 42, 12 450 kr. Öppna Blixtbo om profilen är redo.",
-        segment: "stockholm",
-        sentAt: hoursAgo(26, now),
-        recipients: 4,
-      },
-    ],
+    pushes: [],
     directory: DIRECTORY,
     prefs: { newListings: true, fees: true, status: true, keepQueues: true },
     billing: { plan: "free", status: "free", usedAutoApplies: 0 },
@@ -860,7 +866,7 @@ export function createLoggedOut(now = Date.now()): Persisted {
 }
 
 export function createDemo(now = Date.now()): Persisted {
-  const base = createLoggedOut(now);
+  const base = { ...createLoggedOut(now), listings: stamp(LISTINGS, now) };
   const email = "anna.lindstrom@mail.com";
   const user: User = {
     name: "Anna Lindström",

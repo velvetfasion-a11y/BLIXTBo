@@ -32,6 +32,20 @@ def credential_document(nonce: bytes, ciphertext: bytes, username: str, requires
     return payload
 
 
+def forget_credential(firebase_uid: str | None, source_id: str) -> None:
+    """Drop the mirrored landlord secret (GB-53 reset). Best effort; Postgres is the source of truth."""
+    from blixtbo.config import settings
+
+    if settings.data_backend != "firestore" or not firebase_uid:
+        return
+    try:
+        from blixtbo.firebase_app import firestore_client
+
+        firestore_client().collection("credentials").document(firebase_uid).collection("landlords").document(source_id).delete()
+    except Exception as exc:
+        print(f"forget_credential failed: {type(exc).__name__}", flush=True)
+
+
 def mirror_credential(firebase_uid: str | None, source_id: str, nonce: bytes | None, ciphertext: bytes | None, username: str, requires_bankid: bool, status: str) -> None:
     from blixtbo.config import settings
 

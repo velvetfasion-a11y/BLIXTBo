@@ -120,6 +120,23 @@ def seal_cookie(cookie: str) -> str:
     return _seal_dict({"cookie": cookie.strip()})
 
 
+def seal_live_session(payload: dict) -> str:
+    """Seal a session the live login captured. Only the landlord's own cookies or HomeQ's token; never BankID."""
+    reject_bankid_material(payload)
+    keys = {str(key).lower() for key in payload}
+    if keys == {"cookie"}:
+        cookie = payload.get("cookie")
+        if not isinstance(cookie, str) or not cookie.strip() or len(cookie) > 16000:
+            raise ValueError("session")
+    elif keys == {"token"}:
+        token = payload.get("token")
+        if not isinstance(token, str) or not token.strip() or len(token) > 8000:
+            raise ValueError("session")
+    else:
+        raise ValueError("a live session is stored as a cookie or a token only")
+    return _seal_dict(payload)
+
+
 def _seal_dict(payload: dict) -> str:
     import os
 

@@ -67,6 +67,16 @@ def form_action(html: str, form_id: str) -> str | None:
     return action.group(1) if action else ""
 
 
+def log_step(step: str, response: httpx.Response) -> None:
+    """One line per unexpected landlord answer: status and error code only. Never a body with secrets."""
+    try:
+        data = response.json()
+        code = str(data.get("error") or "")[:60] if isinstance(data, dict) else ""
+    except Exception:
+        code = "non-json"
+    print(f"landlord {step}: HTTP {response.status_code} {code}", flush=True)
+
+
 def request(client: httpx.Client, method: str, url: str, guard: SiteGuard | None = None, **kwargs) -> httpx.Response:
     if guard is not None:
         guard.check(url)
@@ -83,3 +93,33 @@ def as_result(exc: RobotsBlocked, name: str) -> StepResult:
 
 def absolute(base: str, action: str) -> str:
     return urljoin(base, action)
+
+
+
+def photo_urls(*values) -> list[str]:
+    """Keep only https image URLs that came from the source."""
+    found: list[str] = []
+
+    def add(url: object) -> None:
+        if not isinstance(url, str):
+            return
+        url = url.strip()
+        if url.startswith("https://") and url not in found and not url.lower().startswith("https://javascript"):
+            found.append(url)
+
+    def walk(value) -> None:
+        if isinstance(value, str):
+            add(value)
+        elif isinstance(value, dict):
+            for key in ("image", "url", "src", "uri", "href", "photo"):
+                if value.get(key):
+                    walk(value.get(key))
+            if value.get("images"):
+                walk(value["images"])
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+
+    for value in values:
+        walk(value)
+    return found

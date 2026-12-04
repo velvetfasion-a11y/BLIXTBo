@@ -33,6 +33,11 @@ export function canAutoApply(billing: Billing, freeLimit = freeAutoApplyLimit())
 }
 
 export function isSameDay(iso: string, now: Date) {
+  if (!iso) return false;
+  if (iso.length === 10) {
+    const [year, month, day] = iso.split("-").map(Number);
+    return year === now.getFullYear() && month === now.getMonth() + 1 && day === now.getDate();
+  }
   const date = new Date(iso);
   return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
 }

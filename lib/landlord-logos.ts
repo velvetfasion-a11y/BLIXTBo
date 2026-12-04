@@ -54,6 +54,15 @@ export function landlordRoster(): LandlordBrand[] {
   });
 }
 
+/** GB-62: the sources that really feed the listing list today (server: public_listings.FEED_SOURCES). */
+export const FEED_SOURCE_IDS = ["bostadsformedlingen", "homeq", "sssb"] as const;
+
+/** Only the sources whose listings are in the feed. The start page shows these and nothing else. */
+export function feedRoster(): LandlordBrand[] {
+  const all = landlordRoster();
+  return FEED_SOURCE_IDS.map((id) => all.find((item) => item.id === id)).filter((item): item is LandlordBrand => Boolean(item));
+}
+
 export function landlordById(id: string): LandlordBrand | undefined {
   return landlordRoster().find((item) => item.id === id);
 }

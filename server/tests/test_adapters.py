@@ -562,6 +562,8 @@ def test_sealed_cookie_is_wiped_before_the_job_is_done():
 
     sealed = seal_cookie("ll-session=sealed")
     assert "ll-session" not in sealed
+    settings.landlord_mode = "live"
+    landlords.set_client_factory(lambda source: _client(lambda request: httpx.Response(200, json=_bf_ads(True))))
     db = Session()
     user = _user(db)
     job = Job(user_id=user.id, source_id="bostadsformedlingen", kind="store_session", payload=json.dumps({"sealed": sealed}))
@@ -585,3 +587,111 @@ def test_skipped_sites_have_a_reason():
     assert landlords.accepts_password("rikshem")
     assert landlords.landlord("qasa").message_apply is True
     assert landlords.landlord("bostadsformedlingen").binding_apply is True
+
+
+
+def test_bf_parse_ads_keeps_source_dates_and_queue():
+    rows = bostadsformedlingen.parse_ads(
+        [
+            {
+                "LagenhetId": 202620686,
+                "AnnonsId": 1,
+                "Gatuadress": "Storgatan 41A",
+                "Stadsdel": "Södertälje Centrum",
+                "Kommun": "Södertälje",
+                "Vaning": 5,
+                "AntalRum": 2,
+                "Yta": 50,
+                "Hyra": 8816,
+                "Url": "/bostad/202620686/",
+                "AnnonseradFran": "2026-11-24",
+                "AnnonseradTill": "2026-11-29",
+                "Ko": "Bostadskön",
+                "KoNamn": "Bostadskön",
+                "Lagenhetstyp": "Hyresrätt",
+                "Inflyttningsdatum": "2027-01-01",
+                "Balkong": True,
+                "Hiss": True,
+            }
+        ]
+    )
+    row = rows[0]
+    assert row["address"] == "Storgatan 41A"
+    assert row["rent"] == 8816
+    assert row["sqm"] == 50
+    assert row["floor"] == 5
+    assert row["published_at"] == "2026-11-24"
+    assert row["deadline_at"] == "2026-11-29"
+    assert row["queue"] == "Bostadskön"
+    listing = public_listings.to_listing(row)
+    assert listing["publishedAt"] == "2026-11-24"
+    assert listing["deadlineAt"] == "2026-11-29"
+    assert listing["queueName"] == "Bostadskön"
+    assert listing["photos"] == []
+    assert listing["floors"] == 0
+    assert listing["floorKnown"] is True
+    assert listing["sourceName"] == "Bostadsförmedlingen"
+    assert "Hyresrätt" in listing["features"]
+    assert listing["url"].endswith("/bostad/202620686/")
+
+
+def test_bf_parse_ads_keeps_source_photos_when_present():
+    rows = bostadsformedlingen.parse_ads(
+        [
+            {
+                "LagenhetId": 202620686,
+                "AnnonsId": 1,
+                "Gatuadress": "Storgatan 41A",
+                "Stadsdel": "Södertälje Centrum",
+                "Kommun": "Södertälje",
+                "Hyra": 8816,
+                "Yta": 50,
+                "AntalRum": 2,
+                "Url": "/bostad/202620686/",
+                "Bilder": [
+                    {"url": "https://bostad.stockholm.se/media/a.jpg"},
+                    {"url": "https://bostad.stockholm.se/media/b.jpg"},
+                ],
+            }
+        ]
+    )
+    assert rows[0]["photos"] == [
+        "https://bostad.stockholm.se/media/a.jpg",
+        "https://bostad.stockholm.se/media/b.jpg",
+    ]
+    listing = public_listings.to_listing(rows[0])
+    assert listing["photos"] == [
+        "https://bostad.stockholm.se/media/a.jpg",
+        "https://bostad.stockholm.se/media/b.jpg",
+    ]
+
+
+
+def test_homeq_parse_search_uses_live_image_and_area_as_sqm():
+    rows = homeq.parse_search(
+        {
+            "results": [
+                {
+                    "id": 260271,
+                    "title": "Linavägen 5",
+                    "city": "Södertälje",
+                    "municipality": "Södertälje",
+                    "rent": 14000,
+                    "rooms": 4.0,
+                    "area": 92.0,
+                    "uri": "/lagenhet/260271-4rum",
+                    "images": [{"image": "https://media.homeq.se/apartment_images/x.jpeg"}],
+                }
+            ]
+        }
+    )
+    row = rows[0]
+    assert row["address"] == "Linavägen 5"
+    assert row["sqm"] == 92
+    assert row["photos"] == ["https://media.homeq.se/apartment_images/x.jpeg"]
+    assert "floor" not in row
+    listing = public_listings.to_listing(row)
+    assert listing["photos"] == ["https://media.homeq.se/apartment_images/x.jpeg"]
+    assert listing["floorKnown"] is False
+    assert listing["publishedAt"] == ""
+    assert listing["url"].startswith("https://www.homeq.se/")

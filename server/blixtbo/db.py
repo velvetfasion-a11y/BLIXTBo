@@ -33,7 +33,7 @@ def init_db() -> None:
     together: both can pass the catalog check and one then fails on pg_type.
     A transaction advisory lock makes that startup one-at-a-time on PostgreSQL.
     """
-    from blixtbo import support_models  # noqa: F401
+    from blixtbo import bostadsbot_models, support_models  # noqa: F401
 
     if engine.dialect.name == "postgresql":
         with engine.begin() as conn:
@@ -82,6 +82,8 @@ _LOGIN_COLUMNS = (
     ("fee_due_at", "DATE", "DATE"),
 )
 
+_USER_COLUMNS = (("mail_reminders", "BOOLEAN DEFAULT TRUE", "BOOLEAN DEFAULT 1"),)
+
 _NOTICE_COLUMNS = (
     ("action_label", "VARCHAR(80) DEFAULT ''", "VARCHAR(80) DEFAULT ''"),
     ("action_href", "VARCHAR(500) DEFAULT ''", "VARCHAR(500) DEFAULT ''"),
@@ -93,6 +95,7 @@ _NOTICE_COLUMNS = (
 def _ensure_keepalive_columns(bind) -> None:
     """Add keep-alive columns that create_all will not put on an existing table."""
     _add_missing(bind, "landlord_logins", _LOGIN_COLUMNS)
+    _add_missing(bind, "users", _USER_COLUMNS)
     _add_missing(bind, "notices", _NOTICE_COLUMNS)
 
 
