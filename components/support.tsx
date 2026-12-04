@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { BotChat } from "@/components/bostadsbot";
 import { Button, Field, TextArea } from "@/components/ui";
 import {
   SUPPORT_CONFIRMATION,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/support-client";
 import { useStore } from "@/lib/store";
 
-type Panel = "chat" | "bug" | "support" | null;
+type Panel = "bot" | "chat" | "bug" | "support" | null;
 
 function asRecord(value: unknown) {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -58,6 +59,7 @@ export function SupportDesk({ heading = true }: { heading?: boolean }) {
   }, []);
 
   const items: Array<{ id: Exclude<Panel, null>; title: string; detail: string }> = [
+    { id: "bot", title: "Bostadsboten", detail: "Dina köer, påminnelser, matchningar och ansökningsutkast" },
     { id: "chat", title: "Chatta med support", detail: chatOn ? "Svar direkt, och en människa om det behövs" : "Öppnar formuläret när chatten är av" },
     { id: "bug", title: "Rapportera bugg", detail: "Vad som hände, och hur vi kan se det igen" },
     { id: "support", title: "Kontakta support", detail: "Fråga om konto, betalning eller bostäderna" },
@@ -98,6 +100,7 @@ export function SupportDesk({ heading = true }: { heading?: boolean }) {
       ) : null}
       {user && panel === "bug" ? <BugForm email={user.email} demo={user.demo} /> : null}
       {user && panel === "support" ? <SupportForm email={user.email} demo={user.demo} /> : null}
+      {user && panel === "bot" ? <BotChat compact onSupport={() => setPanel("chat")} /> : null}
       {user && panel === "chat" ? <ChatPanel email={user.email} demo={user.demo} enabled={chatOn} /> : null}
     </section>
   );

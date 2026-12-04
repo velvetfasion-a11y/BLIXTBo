@@ -2,9 +2,10 @@
 
 export type FlowProvider = "google" | "apple";
 
-type Flow = { opening: FlowProvider | null; error: string };
+/** verify: the e-post address waiting for its confirmation link (GB-54). */
+type Flow = { opening: FlowProvider | null; error: string; verify: string };
 
-const IDLE: Flow = { opening: null, error: "" };
+const IDLE: Flow = { opening: null, error: "", verify: "" };
 let flow: Flow = IDLE;
 const listeners = new Set<() => void>();
 
@@ -18,7 +19,7 @@ export function getServerAuthFlow(): Flow {
 
 export function setAuthFlow(patch: Partial<Flow>) {
   const next = { ...flow, ...patch };
-  if (next.opening === flow.opening && next.error === flow.error) return;
+  if (next.opening === flow.opening && next.error === flow.error && next.verify === flow.verify) return;
   flow = next;
   listeners.forEach((listener) => listener());
 }

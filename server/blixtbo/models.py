@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -25,6 +25,8 @@ class User(Base):
     dek_nonce: Mapped[bytes | None] = mapped_column(LargeBinary)
     dek_wrapped: Mapped[bytes | None] = mapped_column(LargeBinary)
     totp_secret: Mapped[str | None] = mapped_column(String(64))
+    # GB-58: False = no reminder or keep-alive e-mail (in-app notices stay).
+    mail_reminders: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -137,3 +139,21 @@ class DeletionJournal(Base):
     phase: Mapped[str] = mapped_column(String(32), default="started")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GeocodeCache(Base):
+    """One looked-up address. `status` ok = lat/lon found, none = looked up and not found (retried after 30 days)."""
+
+    __tablename__ = "geocode_cache"
+
+    key: Mapped[str] = mapped_column(String(400), primary_key=True)
+    status: Mapped[str] = mapped_column(String(8), default="ok")
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(32), default="nominatim")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# GB-59bot: register Bostadsboten tables on the same Base so create_all always includes them.
+from blixtbo import bostadsbot_models  # noqa: E402,F401
+from blixtbo import listing_details  # noqa: E402,F401  (GB-62 listing_details table)

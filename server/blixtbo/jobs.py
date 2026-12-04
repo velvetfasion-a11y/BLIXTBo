@@ -9,8 +9,8 @@ import json
 import secrets
 from datetime import datetime, timezone
 
-from blixtbo import crypto, landlords
-from blixtbo.models import Approval, Job, LandlordLogin, Notice, User
+from blixtbo import crypto, landlords, mailer
+from blixtbo.models import Approval, AuditLog, Job, LandlordLogin, Notice, User
 from blixtbo.outcomes import PAUSE_CODES, notice
 from blixtbo.steps import StepResult
 
@@ -32,6 +32,32 @@ APPLY_KEYS = (
 
 def _notify(db, user_id: str, kind: str, title: str, body: str) -> None:
     db.add(Notice(user_id=user_id, kind=kind[:80], title=title[:160], body=body))
+
+
+STATUS_MAIL_ACTION = "status_mail"
+
+
+def _mail_status(db, user: User, job: Job, title: str, body: str) -> None:
+    """GB-64: an application changed state, so tell the person by e-mail too. Only to the user themselves,
+    only if they keep reminders on, once per job and outcome. Never raises, never blocks the job."""
+    try:
+        if job.kind != "apply" or user.mail_reminders is False or user.deleted_at is not None:
+            return
+        email = (user.email or "").lower()
+        if "@" not in email or email.endswith("@deleted.blixtbo.invalid") or email.endswith("@anonymised.invalid"):
+            return
+        target = f"{job.id}:{job.status}"
+        if db.query(AuditLog).filter(AuditLog.action == STATUS_MAIL_ACTION, AuditLog.target == target).first():
+            return
+        text = (
+            f"Hej!\n\n{title}\n\n{body}\n\n"
+            "Se alla dina ansökningar: https://blixtbo.se/koll\n"
+            "Vill du inte ha de här mejlen? Stäng av dem under Inställningar: https://blixtbo.se/installningar\n\n/Blixtbo\n"
+        )
+        if mailer.send(user.email, f"Blixtbo: {title}", text):
+            db.add(AuditLog(actor_email="jobs", action=STATUS_MAIL_ACTION, target=target))
+    except Exception:  # a mail problem must never change the outcome of an application
+        pass
 
 
 def _secret_for(user: User, login: LandlordLogin) -> dict:
@@ -75,12 +101,28 @@ def ensure_user_key(user: User) -> None:
     user.dek_wrapped = wrapped
 
 
-def accept_approval(db, user: User, source_id: str, method: str, purpose: str) -> Job:
-    """Record the one-time in-app approval and queue the account creation."""
+def accept_approval(db, user: User, source_id: str, method: str, purpose: str, sealed: str = "", email: str = "") -> Job:
+    """Record the one-time in-app approval and queue the account creation.
+
+    The connection row is written at once with status "creating", so the app and the
+    swipe check read the same state the worker will update. `sealed` is the password the
+    user chose, sealed for the worker; the API cannot open it.
+    """
     ensure_user_key(user)
     db.add(Approval(user_id=user.id, source_id=source_id, method=method, purpose=purpose, consumed_at=datetime.now(timezone.utc)))
-    job = Job(user_id=user.id, source_id=source_id, kind="create_account", payload=json.dumps({"purpose": purpose, "source_id": source_id}))
+    payload = {"purpose": purpose, "source_id": source_id}
+    if sealed:
+        payload["sealed"] = sealed
+    elif email:
+        payload["username"] = email
+    job = Job(user_id=user.id, source_id=source_id, kind="create_account", payload=json.dumps(payload))
     db.add(job)
+    login = _login_for(db, user, source_id)
+    if login.status != "active":
+        login.status = "creating"
+        login.last_error = None
+        login.username = email or user.email
+    db.flush()
     return job
 
 
@@ -109,7 +151,7 @@ def _apply_still_allowed(db, user: User, job_id: str) -> bool:
     from blixtbo.billing import allow_application
     from blixtbo.config import settings
 
-    used = db.query(Job).filter(Job.user_id == user.id, Job.kind == "apply", Job.status != "failed", Job.id != job_id).count()
+    used = db.query(Job).filter(Job.user_id == user.id, Job.kind == "apply", Job.status.notin_(("failed", "cancelled")), Job.id != job_id).count()
     entitlement = None
     if settings.data_backend == "firestore" and getattr(user, "firebase_uid", None):
         try:
@@ -122,6 +164,14 @@ def _apply_still_allowed(db, user: User, job_id: str) -> bool:
 
 
 def run_job(db, job: Job) -> None:
+    if job.kind == "apply":
+        # GB-55: an application the person took back (undo) while this tick was running must not be sent.
+        from sqlalchemy import inspect
+
+        if inspect(job).persistent:
+            db.refresh(job)
+        if job.status not in (None, "queued"):
+            return
     user = db.get(User, job.user_id)
     if user is None:
         job.status = "failed"
@@ -144,8 +194,12 @@ def run_job(db, job: Job) -> None:
             return
         elif job.kind == "store_session":
             store_session(db, user, job)
+        elif job.kind == "store_live_session":
+            store_live_session(db, user, job)
         elif job.kind == "store_credentials":
             store_credentials(db, user, job)
+        elif job.kind == "verify_email":
+            verify_email(db, user, job)
         else:
             job.status = "failed"
             job.last_error = "unknown kind"
@@ -155,6 +209,12 @@ def run_job(db, job: Job) -> None:
     except Exception as exc:  # a landlord page change should not kill the loop
         job.status = "failed"
         job.last_error = type(exc).__name__
+        job.payload = "{}"
+        print(f"job {job.kind} {job.source_id} failed: {type(exc).__name__}", flush=True)
+        login = db.query(LandlordLogin).filter_by(user_id=job.user_id, source_id=job.source_id).one_or_none()
+        if login is not None and login.status == "creating":
+            login.status = "needs_user"
+            login.last_error = "failed"
 
 
 SESSION_CODES = ("session_invalid", "session_unavailable", "session_unsupported")
@@ -230,6 +290,7 @@ def _pause_for_bankid(db, user: User, job: Job, login: LandlordLogin, *, renewal
             f"{name}. Godkänn bara om det namnet står där, och aldrig en förfrågan du inte själv har startat."
         )
     _notify(db, user.id, "bankid_on_phone", title, body)
+    _mail_status(db, user, job, title, body)
 
 
 def _pause_for_user(db, user: User, job: Job, login: LandlordLogin | None, result: StepResult) -> None:
@@ -240,14 +301,17 @@ def _pause_for_user(db, user: User, job: Job, login: LandlordLogin | None, resul
     if login is not None:
         if code == "password_changed":
             login.status = "needs_user"
-        elif code in ("needs_email", "needs_identity", "needs_profile", "captcha", "site_changed", "needs_confirmation"):
+        elif code in ("needs_email", "needs_identity", "needs_profile", "captcha", "site_changed", "needs_confirmation", "account_exists", "weak_password", "unreachable", "no_account"):
             login.status = "needs_user"
         elif code == "session_expired":
+            login.status = "needs_user"
+        elif login.status == "creating":
             login.status = "needs_user"
         login.last_error = code[:64]
     job.status = "waiting_user"
     job.last_error = code[:500]
     _notify(db, user.id, code, title, body)
+    _mail_status(db, user, job, title, body)
 
 
 def _finish(db, user: User, job: Job, login: LandlordLogin | None, result: StepResult) -> None:
@@ -265,17 +329,20 @@ def _finish(db, user: User, job: Job, login: LandlordLogin | None, result: StepR
         job.status = "done"
         job.last_error = code
         _notify(db, user.id, code, result.title or notice(code, name)[0], result.body or notice(code, name)[1])
+        _mail_status(db, user, job, result.title or notice(code, name)[0], result.body or notice(code, name)[1])
         return
     if code == "not_eligible":
         job.status = "done"
         job.last_error = code
         _notify(db, user.id, code, result.title or notice(code, name)[0], result.body or notice(code, name)[1])
+        _mail_status(db, user, job, result.title or notice(code, name)[0], result.body or notice(code, name)[1])
         return
     if not result.ok:
         job.status = "failed"
         job.last_error = (code or "failed")[:500]
         if result.title:
             _notify(db, user.id, code or "failed", result.title, result.body)
+            _mail_status(db, user, job, result.title, result.body)
         return
     if login is not None and job.kind != "apply":
         _activate(login)
@@ -286,6 +353,7 @@ def _finish(db, user: User, job: Job, login: LandlordLogin | None, result: StepR
     if job.kind == "apply":
         title, body = notice("applied", name)
         _notify(db, user.id, "applied", result.title or title, result.body or body)
+        _mail_status(db, user, job, result.title or title, result.body or body)
     elif job.kind == "store_credentials" and result.ok:
         _notify(db, user.id, "logged_in", result.title or f"{name} är kopplat", result.body or f"Inloggningen hos {name} fungerar.")
     elif result.title and result.error not in (None, "logged_in", "created", "queue_ok"):
@@ -300,9 +368,20 @@ def _activate(login: LandlordLogin) -> None:
     login.approved_at = login.approved_at or now
 
 
+def strong_password() -> str:
+    """Long random password with every character class landlord sites ask for."""
+    import string
+
+    alphabet = string.ascii_letters + string.digits
+    core = "".join(secrets.choice(alphabet) for _ in range(18))
+    return core + secrets.choice(string.ascii_uppercase) + secrets.choice(string.digits) + secrets.choice("!#%&*?") + secrets.choice(string.ascii_lowercase)
+
+
 def _create(db, user: User, job: Job) -> None:
     login = _login_for(db, user, job.source_id)
     site = landlords.landlord(job.source_id)
+    payload = _payload(job)
+    job.payload = "{}"
     if site and site.requires_bankid and not site.accepts_password:
         _pause_for_bankid(db, user, job, login, renewal=False)
         return
@@ -310,18 +389,60 @@ def _create(db, user: User, job: Job) -> None:
         result = landlords.create_account(job.source_id, user.email, "")
         _finish(db, user, job, login, result)
         return
-    password = secrets.token_urlsafe(18)
-    login.username = user.email
-    _store_secret(user, login, {"username": user.email, "password": password})
+    chosen = ""
+    username = str(payload.get("username") or "").strip() or user.email
+    if isinstance(payload.get("sealed"), str) and payload["sealed"]:
+        try:
+            opened = crypto.open_sealed(payload["sealed"])
+            chosen = str(opened.get("password") or "")
+            username = str(opened.get("username") or username).strip() or username
+        except Exception:
+            job.status = "failed"
+            job.last_error = "refused"
+            login.status = "needs_user" if login.status == "creating" else login.status
+            return
+    password = chosen or strong_password()
+    # Keep whatever was saved before (a password the user typed). It comes back if nothing was created.
+    previous = (login.secret_nonce, login.secret_ciphertext, login.username)
+    secret: dict = {"username": username, "password": password}
+    login.username = username
+    # Saved before the call: if the site creates the account and the worker dies, the password is not lost.
+    _store_secret(user, login, secret)
     if settings_live():
-        result = landlords.create_account(job.source_id, user.email, password)
+        from blixtbo.adapters.homeq import NOT_CREATED
+
+        result = landlords.create_account(job.source_id, username, password, secret, profile_key=user.id)
+        if result.error in NOT_CREATED:
+            login.secret_nonce, login.secret_ciphertext, login.username = previous
+            if login.secret_ciphertext is None:
+                login.username = username
+        else:
+            _store_secret(user, login, secret)  # now with the landlord token
+        secret["password"] = ""
         _finish(db, user, job, login, result)
         return
-    result = landlords.create_account(job.source_id, user.email, password)
+    result = landlords.create_account(job.source_id, username, password)
     if not result.ok:
         _finish(db, user, job, login, result)
         return
     _activate(login)
+
+
+def verify_email(db, user: User, job: Job) -> None:
+    """The user typed the code the landlord mailed. It is used once and then dropped."""
+    payload = _payload(job)
+    job.payload = "{}"
+    code = "".join(ch for ch in str(payload.get("code") or "") if ch.isdigit())[:8]
+    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=job.source_id).one_or_none()
+    if login is None or not login.secret_ciphertext or not code:
+        job.status = "failed"
+        job.last_error = "no active login"
+        return
+    secret = _secret_for(user, login)
+    result = landlords.verify_email_code(job.source_id, secret, code)
+    if secret.get("token"):
+        _store_secret(user, login, secret)
+    _finish(db, user, job, login, result)
 
 
 def settings_live() -> bool:
@@ -467,6 +588,66 @@ def store_session(db, user: User, job: Job) -> None:
     else:
         body = f"Sessionen hos {name} är kopplad. Blixtbo sparar bara den kakan, inget BankID."
     _notify(db, user.id, "bankid_session", f"{name} är kopplat", body)
+
+
+def store_live_session(db, user: User, job: Job) -> None:
+    """GB-57: the user logged in on the landlord's own page in the live browser. Check it, encrypt it, connect.
+
+    The cookie or token arrives sealed from the live service (it has the public key only). Nothing is saved or
+    activated unless the landlord confirms the login. A landlord that also wants BankID or an e-mail code
+    (HomeQ) leaves the connection waiting for exactly that step.
+    """
+    try:
+        payload = json.loads(job.payload or "{}")
+        secret = crypto.open_sealed(payload["sealed"]) if isinstance(payload, dict) and isinstance(payload.get("sealed"), str) else {}
+        keys = set(secret)
+        if keys not in ({"cookie"}, {"token"}):
+            raise ValueError("secret")
+    except (ValueError, KeyError, json.JSONDecodeError, RuntimeError):
+        job.status = "failed"
+        job.last_error = "refused"
+        job.payload = "{}"
+        return
+    from blixtbo.live_sites import live_site
+
+    job.payload = "{}"
+    if live_site(job.source_id) is None:
+        job.status = "failed"
+        job.last_error = "refused"
+        return
+    result = landlords.verify_live_session(job.source_id, secret)
+    waiting_code = result.error if (not result.ok and result.error in ("needs_email", "needs_identity")) else None
+    if not (result.ok and result.error in ("session_verified", "session_trusted")) and not waiting_code:
+        job.status = "failed"
+        job.last_error = result.error if result.error in SESSION_CODES else "session_unavailable"
+        return
+    ensure_user_key(user)
+    login = _login_for(db, user, job.source_id)
+    _store_secret(user, login, secret)
+    if not login.username:
+        login.username = user.email
+    name = landlords.landlord_name(job.source_id)
+    if waiting_code:
+        login.status = "needs_user"
+        login.last_error = waiting_code
+        job.status = "done"
+        job.last_error = waiting_code
+        title, body = notice(waiting_code, name)
+        _notify(db, user.id, waiting_code, result.title or title, result.body or body)
+        return
+    job.status = "done"
+    _activate(login)
+    from blixtbo.keepalive import schedule_after_save
+
+    schedule_after_save(login)
+    for item in (
+        db.query(Job)
+        .filter(Job.user_id == user.id, Job.source_id == job.source_id, Job.status.in_(("waiting_bankid", "waiting_user")))
+        .all()
+    ):
+        item.status = "done"
+        item.payload = "{}"
+    _notify(db, user.id, "logged_in", f"{name} är kopplat", f"Du loggade in hos {name} själv. Blixtbo sparar bara den inloggningen, krypterad. Inget lösenord och inget BankID.")
 
 
 def queue_due_renewals(db) -> int:

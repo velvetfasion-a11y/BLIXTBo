@@ -1,5 +1,6 @@
 "use client";
 
+import { DistanceLine } from "@/components/distance-line";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -10,8 +11,8 @@ import { ConnectSheet } from "@/components/connect-sheet";
 import { IconChevron } from "@/components/icons";
 import { LandlordLogo } from "@/components/landlord-logo";
 import { Button, StatusPill } from "@/components/ui";
-import { asset } from "@/lib/asset";
-import { deadlineLabel, floorLabel, formatDate, freshness, kr, rok } from "@/lib/format";
+import { ListingPhoto } from "@/components/listing-photo";
+import { allocationLabel, floorLabel, formatDate, freshness, kr, rentText, rok, sqmText } from "@/lib/format";
 import { canAutoApply } from "@/lib/billing";
 import { Paywall } from "@/components/paywall";
 import { isQasaListing, sendConfirmation } from "@/lib/landlord-api";
@@ -90,28 +91,29 @@ function ListingInner() {
       </button>
       <div className="enter mt-4 overflow-hidden rounded-[28px] border border-line bg-card">
         <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto">
-          {listing.photos.map((src) => (
-            <img key={src} src={asset(src)} alt="" className="h-72 w-[88%] shrink-0 snap-center object-cover sm:h-96 sm:w-full" />
+          {(listing.photos.length ? listing.photos : [""]).map((src, index) => (
+            <ListingPhoto key={src || `empty-${index}`} src={src} className="h-72 w-[88%] shrink-0 snap-center object-cover sm:h-96 sm:w-full" />
           ))}
         </div>
         <div className="space-y-6 p-5 sm:p-7">
           <div className="flex flex-wrap items-center gap-2">
-            <StatusPill tone="ink">{freshness(listing.publishedAt)}</StatusPill>
-            <StatusPill tone={listing.deadlineAt ? "clay" : "pine"}>{deadlineLabel(listing.deadlineAt)}</StatusPill>
+            {freshness(listing.publishedAt) ? <StatusPill tone="ink">{freshness(listing.publishedAt)}</StatusPill> : null}
+            {allocationLabel(listing) ? <StatusPill tone={listing.deadlineAt ? "clay" : "pine"}>{allocationLabel(listing)}</StatusPill> : null}
           </div>
           <div>
             <h1 className="font-serif text-4xl tracking-[-0.03em]">{listing.address}</h1>
+            <DistanceLine listing={listing} className="mt-1 text-sm" />
             <p className="mt-2 text-soft">{listing.area}, {listing.city} · {listing.near}</p>
           </div>
           <p className="num text-3xl font-semibold tracking-tight">
-            {kr(listing.rent)}
+            {rentText(listing)}
             <span className="text-base font-normal text-soft"> / mån</span>
           </p>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Fact label="Storlek" value={`${listing.sqm} m²`} />
+            <Fact label="Storlek" value={sqmText(listing)} />
             <Fact label="Rum" value={rok(listing.rooms)} />
-            <Fact label="Våning" value={floorLabel(listing.floor, listing.floors)} />
-            <Fact label="Inflytt" value={listing.moveIn ? formatDate(listing.moveIn) : "Enligt överenskommelse"} />
+            <Fact label="Våning" value={floorLabel(listing.floor, listing.floors, listing.floorKnown !== false)} />
+            {listing.moveIn ? <Fact label="Inflytt" value={formatDate(listing.moveIn)} /> : null}
           </dl>
           <div className="flex flex-wrap gap-2">
             {listing.features.map((feature) => (
@@ -152,6 +154,24 @@ function ListingInner() {
             {source ? <LandlordLogo id={source.id} name={source.name} size={40} /> : null}
             <span>Källa: {source?.name}. {connected ? "Kontot är kopplat." : "Kontot är inte kopplat ännu."}</span>
           </p>
+          {listing.alsoAt?.length ? (
+            <p className="text-sm text-soft">
+              Finns också hos{" "}
+              {listing.alsoAt.map((item, index) => (
+                <span key={item.sourceId}>
+                  {index ? ", " : ""}
+                  {item.url ? (
+                    <a href={item.url} target="_blank" rel="noreferrer" className="underline">
+                      {item.sourceName}
+                    </a>
+                  ) : (
+                    item.sourceName
+                  )}
+                </span>
+              ))}
+              . Du behöver bara söka en gång.
+            </p>
+          ) : null}
           {isQasaListing(source, listing) ? (
             <div className="space-y-3">
               {qasaSent ? (

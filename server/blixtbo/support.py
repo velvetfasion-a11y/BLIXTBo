@@ -722,6 +722,36 @@ def register(app, get_db, require_user) -> None:
         unread = db.query(SupportTicket).filter(SupportTicket.unread.is_(True)).count()
         return {"unread": unread}
 
+    @app.get("/support/admin/stats")
+    def admin_stats(request: Request, db: Session = Depends(get_db)) -> dict:
+        """Real numbers for the owner (not the demo data in the admin pages)."""
+        support_admin(request, db)
+        from datetime import datetime, timedelta, timezone
+
+        from sqlalchemy import func
+
+        from blixtbo.models import Job, LandlordLogin
+        from blixtbo.telemetry import recent_client_errors
+
+        now = datetime.now(timezone.utc)
+        users = db.query(User).filter(User.auth_method != "deleted").count()
+        new_week = db.query(User).filter(User.created_at >= now - timedelta(days=7)).count()
+        logins = dict(db.query(LandlordLogin.status, func.count()).group_by(LandlordLogin.status).all())
+        jobs = {f"{kind}:{status}": count for kind, status, count in db.query(Job.kind, Job.status, func.count()).group_by(Job.kind, Job.status).all()}
+        failed = db.query(Job).filter(Job.status == "failed", Job.run_at >= now - timedelta(days=1)).count()
+        tickets_open = db.query(SupportTicket).filter(SupportTicket.status != "löst").count()
+        errors = recent_client_errors()
+        return {
+            "users": users,
+            "newUsers7d": new_week,
+            "landlordLogins": logins,
+            "jobs": jobs,
+            "failedJobs24h": failed,
+            "openTickets": tickets_open,
+            "clientErrors24h": errors["count"],
+            "clientErrorSamples": errors["samples"],
+        }
+
     @app.get("/support/admin/tickets")
     def admin_tickets(request: Request, db: Session = Depends(get_db)) -> dict:
         support_admin(request, db)

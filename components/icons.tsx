@@ -100,3 +100,35 @@ export function IconExpand(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconUndo(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </Svg>
+  );
+}
+
+export function IconBuilding(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 20V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v15" />
+      <path d="M15 10h3a1 1 0 0 1 1 1v9" />
+      <path d="M3.5 20h17" />
+      <path d="M8.5 8h3M8.5 12h3M8.5 16h3" />
+    </Svg>
+  );
+}
+
+export function IconBot(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="4.5" y="8" width="15" height="11" rx="3.5" />
+      <path d="M12 8V4.5" />
+      <circle cx="12" cy="4" r="0.9" />
+      <path d="M9.2 13.2h.01M14.8 13.2h.01" />
+      <path d="M9.5 16.2c1.5.9 3.5.9 5 0" />
+    </Svg>
+  );
+}

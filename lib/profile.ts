@@ -1,4 +1,5 @@
 import { daysFromToday, kr } from "@/lib/format";
+import { matchesFilters } from "@/lib/listing-filters";
 import type { Filters, Listing, Profile, Queue, Requirement, Source } from "@/lib/types";
 
 export const EMPLOYMENT = [
@@ -130,14 +131,8 @@ export function passesFilters(listing: Listing, filters: Filters, sources: Sourc
   if (!listing.active) return false;
   const source = sources.find((item) => item.id === listing.sourceId);
   if (source && !source.enabled) return false;
-  if (filters.areas.length > 0 && !filters.areas.includes(listing.area)) return false;
-  if (listing.rent > filters.maxRent) return false;
-  if (filters.minSqm > 0 && listing.sqm < filters.minSqm) return false;
-  if (filters.minFloor > 0 && listing.floor < filters.minFloor) return false;
-  if (filters.rooms === "5+" && listing.rooms < 5) return false;
-  if (filters.rooms !== "any" && filters.rooms !== "5+" && listing.rooms !== Number(filters.rooms)) return false;
-  if (filters.moveIn && listing.moveIn && listing.moveIn > filters.moveIn) return false;
-  return true;
+  if (filters.hiddenSources?.includes(listing.sourceId)) return false;
+  return matchesFilters(listing, filters);
 }
 
 export function queueAlert(queue: Queue) {

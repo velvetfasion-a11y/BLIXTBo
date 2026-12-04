@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { Familjen_Grotesk, Fraunces } from "next/font/google";
 import { AuthBootstrap } from "@/components/auth-bootstrap";
+import { ErrorReporter } from "@/components/error-reporter";
 import { JsonLd } from "@/components/json-ld";
 import { StoreProvider } from "@/lib/store";
-import { HOME_DESCRIPTION, HOME_TITLE, organizationJsonLd } from "@/lib/seo";
+import { HOME_DESCRIPTION, HOME_TITLE, OG_IMAGES, organizationJsonLd } from "@/lib/seo";
 import "./globals.css";
 
 const sans = Familjen_Grotesk({
@@ -44,6 +45,7 @@ export const metadata: Metadata = {
     url: "/",
     title: HOME_TITLE,
     description: HOME_DESCRIPTION,
+    images: OG_IMAGES,
   },
   twitter: {
     card: "summary_large_image",
@@ -66,6 +68,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <JsonLd data={organizationJsonLd()} />
         <StoreProvider>
           <AuthBootstrap />
+          <ErrorReporter />
           {children}
         </StoreProvider>
       </body>

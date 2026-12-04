@@ -32,6 +32,9 @@ from blixtbo.custom_landlords import apply_mode, fetch_listings, keep_listing, r
 from blixtbo.matching import match_listing
 from blixtbo.models import AuditLog, Job, LandlordLogin, Notice, User
 from blixtbo.crypto import public_connection
+import re as _re
+
+EMAIL_RE = _re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 app = FastAPI(title="Blixtbo", docs_url=None, redoc_url=None)
 app.add_middleware(
@@ -81,6 +84,11 @@ def user_from_firebase(request: Request, db: Session) -> User | None:
     email = str(decoded.get("email") or "").lower()
     if not uid or not email:
         return None
+    provider = str((decoded.get("firebase") or {}).get("sign_in_provider") or "")
+    # GB-54: an e-post/lösenord account counts only once Firebase has confirmed the address.
+    # Otherwise anyone could type someone else's email and be matched to their row below.
+    if provider == "password" and decoded.get("email_verified") is not True:
+        return None
     def existing() -> User | None:
         found = db.query(User).filter_by(firebase_uid=uid).one_or_none()
         if found is None:
@@ -97,7 +105,8 @@ def user_from_firebase(request: Request, db: Session) -> User | None:
     sub = str(decoded.get("sub") or uid)
     user = existing()
     if user is None:
-        user = User(email=email, name=str(decoded.get("name") or ""), google_sub=sub, auth_method="google", firebase_uid=uid)
+        method = "email" if provider == "password" else "apple" if provider == "apple.com" else "google"
+        user = User(email=email, name=str(decoded.get("name") or ""), google_sub=sub, auth_method=method, firebase_uid=uid)
         db.add(user)
     else:
         touch(user)
@@ -170,6 +179,16 @@ def startup() -> None:
 
 @app.get("/health")
 def health() -> dict:
+    return {"ok": True}
+
+
+@app.post("/telemetry/client-error")
+def client_error(body: dict, request: Request) -> dict:
+    """The web app reports uncaught browser errors here (no user data). Rate limited per IP."""
+    from blixtbo.telemetry import record
+
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "")
+    record(body, ip)
     return {"ok": True}
 
 
@@ -261,6 +280,8 @@ def _reusable_subscription(stripe, customer_id: str):
     listed = stripe.Subscription.list(customer=customer_id, status="all", limit=10)
     for item in listed.data:
         status = str(getattr(item, "status", "") or item.get("status") or "")
+        if status == "past_due":
+            raise HTTPException(status_code=409, detail="Din senaste betalning gick inte igenom. Byt kort under Inställningar, Prenumeration.")
         if status not in ("incomplete", "active", "paused"):
             continue
         full = stripe.Subscription.retrieve(
@@ -354,6 +375,57 @@ def billing_cancel(request: Request, db: Session = Depends(get_db)) -> dict:
     return _store_subscription(user.firebase_uid, updated)
 
 
+@app.post("/billing/withdraw")
+def billing_withdraw(request: Request, db: Session = Depends(get_db)) -> dict:
+    """Ångerrätt (14 days). Ends Premium now and refunds what was charged, as /villkor promises."""
+    from blixtbo.billing import within_withdrawal
+
+    user = _billing_user(request, db)
+    stripe, subscription = _subscription_state(user)
+    if subscription is None or str(subscription.get("status") or "") in ("canceled", "incomplete_expired"):
+        raise HTTPException(status_code=404, detail="Det finns ingen aktiv prenumeration att ångra.")
+    if not within_withdrawal(subscription):
+        raise HTTPException(status_code=409, detail="Ångerfristen på 14 dagar har gått ut. Du kan fortfarande säga upp till periodens slut.")
+    refunded = 0
+    invoices = stripe.Invoice.list(subscription=subscription["id"], status="paid", limit=10)
+    for invoice in getattr(invoices, "data", None) or []:
+        inv = as_dict(invoice)
+        if int(inv.get("amount_paid") or 0) <= 0:
+            continue
+        intent = inv.get("payment_intent")
+        intent_id = intent if isinstance(intent, str) else (intent or {}).get("id")
+        if not intent_id:
+            continue
+        try:
+            refund = stripe.Refund.create(payment_intent=intent_id, reason="requested_by_customer", metadata={"firebaseUid": user.firebase_uid, "why": "angerratt"})
+            refunded += int(as_dict(refund).get("amount") or 0)
+        except Exception as exc:  # already refunded, or the charge cannot be refunded
+            print(f"withdraw refund skipped: {type(exc).__name__}", flush=True)
+    ended = as_dict(stripe.Subscription.cancel(subscription["id"]))
+    view = _store_subscription(user.firebase_uid, ended)
+    db.add(AuditLog(actor_email=user.email or user.id, action="billing_withdraw", target=f"refunded_ore={refunded}"))
+    db.commit()
+    return {**view, "refundedKr": refunded // 100}
+
+
+@app.post("/billing/portal")
+def billing_portal(request: Request, db: Session = Depends(get_db)) -> dict:
+    """Stripe's customer portal: receipts and card. Needs the portal to be switched on in the Stripe Dashboard."""
+    user = _billing_user(request, db)
+    stripe = _stripe()
+    customers = stripe.Customer.search(query=f"metadata['firebaseUid']:'{user.firebase_uid}'", limit=1)
+    data = getattr(customers, "data", None) or []
+    if not data:
+        raise HTTPException(status_code=404, detail="Du har inga betalningar hos oss ännu.")
+    base = (settings.public_app_url or "https://blixtbo.se").rstrip("/")
+    try:
+        portal = stripe.billing_portal.Session.create(customer=data[0]["id"], return_url=f"{base}/installningar/prenumeration", locale="sv")
+    except Exception as exc:
+        print(f"billing portal unavailable: {type(exc).__name__}", flush=True)
+        raise HTTPException(status_code=503, detail="Kvitton och kortbyte går inte att öppna just nu. Skriv till support@blixtbo.se så hjälper vi dig.")
+    return {"url": as_dict(portal).get("url") or getattr(portal, "url", "")}
+
+
 def build_gateways():
     return StripeGateway(), FirebaseGateway(), FirestoreGateway()
 
@@ -411,6 +483,15 @@ async def billing_webhook(request: Request) -> dict:
         raise HTTPException(status_code=400, detail="Ogiltig webhook.")
     entitlement = entitlement_from_event(event)
     uid = firebase_uid_from_event(event)
+    kind = str(event.get("type") or "")
+    if uid and kind.startswith("customer.subscription.") and kind != "customer.subscription.deleted":
+        # Events can arrive out of order. Write what the subscription looks like now, not what the event said.
+        sub_id = ((event.get("data") or {}).get("object") or {}).get("id")
+        try:
+            if sub_id:
+                entitlement = entitlement_from_subscription(as_dict(stripe.Subscription.retrieve(sub_id)))
+        except Exception as exc:
+            print(f"webhook refetch failed: {type(exc).__name__}", flush=True)
     if entitlement and uid:
         _write_entitlement(uid, entitlement)
     return {"ok": True}
@@ -549,13 +630,147 @@ def match(body: dict, user: User = Depends(require_user)) -> dict:
 
 @app.post("/connections/{source_id}/approve")
 def approve(source_id: str, body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
-    if landlords.landlord(source_id) is None:
+    from blixtbo.account_steps import for_login
+
+    site = landlords.landlord(source_id)
+    if site is None:
         raise HTTPException(status_code=404, detail="Den hyresvärden finns inte.")
+    existing = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
+    if existing is not None and existing.status == "active":
+        return {"queued": False, "source_id": source_id, "job_id": "", "step": for_login(existing)}
+    running = (
+        db.query(Job)
+        .filter(Job.user_id == user.id, Job.source_id == source_id, Job.kind == "create_account", Job.status == "queued")
+        .first()
+    )
+    if running is not None:
+        return {"queued": True, "source_id": source_id, "job_id": running.id, "step": for_login(existing)}
     method = str(body.get("method") or user.auth_method)
     purpose = str(body.get("purpose") or "create_account")
-    accept_approval(db, user, source_id, method, purpose)
+    # The address the user sees in the sheet is the one registered at the landlord (GB-53).
+    email = str(body.get("email") or user.email).strip()
+    if not EMAIL_RE.match(email) or len(email) > 320:
+        raise HTTPException(status_code=400, detail="Skriv en giltig e-postadress.")
+    sealed = ""
+    password = body.get("password")
+    if password not in (None, ""):
+        if not isinstance(password, str) or len(password) < 8 or len(password) > 200:
+            raise HTTPException(status_code=400, detail="Välj ett lösenord med minst 8 tecken.")
+        try:
+            sealed = crypto.seal_credentials({"username": email, "password": password})
+        except RuntimeError:
+            raise HTTPException(status_code=503, detail="Lösenordet kan inte tas emot just nu. Inget är skapat.")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Lösenordet kunde inte tas emot. BankID tas inte emot.")
+    job = accept_approval(db, user, source_id, method, purpose, sealed, email)
     db.commit()
-    return {"queued": True, "source_id": source_id}
+    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
+    return {"queued": True, "source_id": source_id, "job_id": job.id, "step": for_login(login)}
+
+
+@app.post("/connections/{source_id}/reset")
+def reset_connection(source_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+    """"Skapa nytt konto istället": forget a connection that is not working. Never touches an active one."""
+    if landlords.landlord(source_id) is None:
+        raise HTTPException(status_code=404, detail="Den hyresvärden finns inte.")
+    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
+    if login is not None and login.status == "active":
+        raise HTTPException(status_code=409, detail="Kontot är kopplat och fungerar. Koppla bort det under Hyresvärdar först.")
+    waiting = (
+        db.query(Job)
+        .filter(Job.user_id == user.id, Job.source_id == source_id, Job.status.in_(("waiting_user", "waiting_bankid")))
+        .all()
+    )
+    for job in waiting:
+        job.status = "done"
+        job.payload = "{}"
+        job.last_error = (job.last_error or "") + ":reset" if job.last_error else "reset"
+    if login is not None:
+        db.delete(login)
+        from blixtbo.credentials import forget_credential
+
+        forget_credential(getattr(user, "firebase_uid", None), source_id)
+    db.commit()
+    return {"ok": True, "source_id": source_id}
+
+
+_EMAIL_CHECKS: dict[str, list[float]] = {}
+
+
+@app.post("/connections/{source_id}/email-check")
+def email_check(source_id: str, body: dict, user: User = Depends(require_user)) -> dict:
+    """GB-53b: before "Skapa konto", ask the landlord's own public check if the email already has an account.
+    registered: true | false | null (null = could not tell; creation still re-checks)."""
+    if landlords.landlord(source_id) is None:
+        raise HTTPException(status_code=404, detail="Den hyresvärden finns inte.")
+    email = str((body or {}).get("email") or "").strip()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=422, detail="Skriv en giltig e-postadress.")
+    now = time.time()
+    recent = [stamp for stamp in _EMAIL_CHECKS.get(user.id, []) if now - stamp < 60]
+    if len(recent) >= 4:
+        return {"registered": None, "limited": True}
+    _EMAIL_CHECKS[user.id] = recent + [now]
+    return {"registered": landlords.email_registered(source_id, email)}
+
+
+@app.post("/connections/{source_id}/disconnect")
+def disconnect_connection(source_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+    """"Koppla från": forget the saved login (any status) here and in the Firestore mirror. Nothing is sent to the landlord."""
+    if landlords.landlord(source_id) is None:
+        raise HTTPException(status_code=404, detail="Den hyresvärden finns inte.")
+    open_jobs = (
+        db.query(Job)
+        .filter(Job.user_id == user.id, Job.source_id == source_id, Job.status.in_(("queued", "waiting_user", "waiting_bankid")))
+        .all()
+    )
+    for job in open_jobs:
+        job.status = "done"
+        job.payload = "{}"
+        job.last_error = (job.last_error + ":disconnected") if job.last_error else "disconnected"
+    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
+    if login is not None:
+        db.delete(login)
+    from blixtbo.credentials import forget_credential
+
+    forget_credential(getattr(user, "firebase_uid", None), source_id)
+    db.commit()
+    return {"ok": True, "source_id": source_id, "closed_jobs": len(open_jobs)}
+
+
+@app.get("/connections/{source_id}/jobs/{job_id}")
+def connection_job(source_id: str, job_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+    """working | connected | needs_step | failed, read from the same row the worker writes."""
+    from blixtbo.account_steps import for_login, step_for
+
+    job = db.query(Job).filter_by(id=job_id, user_id=user.id, source_id=source_id).one_or_none()
+    if job is None:
+        raise HTTPException(status_code=404, detail="Försöket finns inte.")
+    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
+    if job.status == "queued":
+        step = step_for(source_id, "creating" if job.kind == "create_account" else "pending", None, login.username if login else user.email)
+        if job.kind != "create_account":
+            step["title"] = f"Kontrollerar hos {landlords.landlord_name(source_id)}…"
+            step["body"] = "Det tar oftast några sekunder."
+        return {"job_id": job.id, "kind": job.kind, **step}
+    step = for_login(login)
+    if job.status == "failed" and step["state"] in ("working", "connected", "none"):
+        step = step_for(source_id, "needs_user", job.last_error if job.last_error in ("rate_limited", "unreachable") else "failed", login.username if login else user.email)
+    return {"job_id": job.id, "kind": job.kind, **step}
+
+
+@app.post("/connections/{source_id}/code")
+def email_code(source_id: str, body: dict, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+    code = "".join(ch for ch in str((body or {}).get("code") or "") if ch.isdigit())
+    if not 4 <= len(code) <= 8:
+        raise HTTPException(status_code=400, detail="Skriv de sex siffrorna från mejlet.")
+    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
+    if login is None or not login.secret_ciphertext:
+        raise HTTPException(status_code=409, detail="Det finns inget konto att bekräfta än.")
+    job = Job(user_id=user.id, source_id=source_id, kind="verify_email", payload=json.dumps({"code": code}))
+    db.add(job)
+    db.commit()
+    return {"queued": True, "source_id": source_id, "job_id": job.id}
 
 
 @app.post("/connections/{source_id}/credentials")
@@ -572,9 +787,10 @@ def save_credentials(source_id: str, body: dict, user: User = Depends(require_us
     except ValueError:
         raise HTTPException(status_code=400, detail="Skriv användarnamn och lösenord. BankID tas inte emot.")
     secret["password"] = ""
-    db.add(Job(user_id=user.id, source_id=source_id, kind="store_credentials", payload=json.dumps({"sealed": sealed})))
+    job = Job(user_id=user.id, source_id=source_id, kind="store_credentials", payload=json.dumps({"sealed": sealed}))
+    db.add(job)
     db.commit()
-    return {"queued": True, "source_id": source_id}
+    return {"queued": True, "source_id": source_id, "job_id": job.id}
 
 
 @app.post("/connections/{source_id}/resume")
@@ -584,9 +800,10 @@ def resume_connection(source_id: str, user: User = Depends(require_user), db: Se
     login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
     if login is None or not login.secret_ciphertext:
         raise HTTPException(status_code=409, detail="Ingen inloggning är sparad.")
-    db.add(Job(user_id=user.id, source_id=source_id, kind="renew", payload=json.dumps({"source_id": source_id})))
+    job = Job(user_id=user.id, source_id=source_id, kind="renew", payload=json.dumps({"source_id": source_id}))
+    db.add(job)
     db.commit()
-    return {"queued": True, "source_id": source_id}
+    return {"queued": True, "source_id": source_id, "job_id": job.id}
 
 
 @app.post("/connections/{source_id}/session")
@@ -622,14 +839,23 @@ SESSION_MESSAGES = {
 }
 
 
+PARTIAL_MESSAGES = {
+    "needs_email": "Du är inloggad. Bekräfta e-posten från hyresvärden så är allt klart.",
+    "needs_identity": "Du är inloggad. Hyresvärden vill att du verifierar dig med BankID på din egen enhet. Blixtbo ser inte ditt BankID.",
+}
+
+
 @app.get("/connections/{source_id}/session/{job_id}")
 def session_status(source_id: str, job_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
     """pending | verified | invalid. verified only after the landlord confirmed the login."""
-    job = db.query(Job).filter_by(id=job_id, user_id=user.id, source_id=source_id, kind="store_session").one_or_none()
+    job = db.query(Job).filter(Job.id == job_id, Job.user_id == user.id, Job.source_id == source_id, Job.kind.in_(("store_session", "store_live_session"))).one_or_none()
     if job is None:
         raise HTTPException(status_code=404, detail="Kontrollen finns inte.")
     if job.status == "done" and not job.last_error:
         return {"status": "verified", "source_id": source_id, "message": "Du är inloggad. Sessionen är kontrollerad och sparad."}
+    if job.status == "done" and job.last_error in ("needs_email", "needs_identity"):
+        # Connected, and the landlord wants one more step (HomeQ: e-mail code, BankID on the user's own device).
+        return {"status": "verified", "partial": job.last_error, "source_id": source_id, "message": PARTIAL_MESSAGES[job.last_error]}
     if job.status in ("failed", "done"):
         code = job.last_error if job.last_error in SESSION_MESSAGES else "session_unavailable"
         return {"status": "invalid", "code": code, "source_id": source_id, "message": SESSION_MESSAGES[code]}
@@ -665,6 +891,10 @@ def list_connections(user: User = Depends(require_user), db: Session = Depends(g
     for row in rows:
         view = public_connection(row)
         view["keepalive_strategy"] = effective_strategy(row.source_id, row)
+        if row.status != "active":
+            from blixtbo.account_steps import for_login
+
+            view["step"] = for_login(row)
         notice = latest_notice_title(db, user.id, row.source_id)
         if notice:
             view["keepalive_notice"] = notice
@@ -693,20 +923,47 @@ def list_notices(user: User = Depends(require_user), db: Session = Depends(get_d
 
 
 @app.get("/listings")
-def listings(request: Request, user: User = Depends(require_user)) -> dict:
-    filters = {
-        "areas": [part for part in (request.query_params.get("areas") or "").split(",") if part],
-        "max_rent": request.query_params.get("max_rent") or "",
-        "rooms": request.query_params.get("rooms") or "any",
-        "min_sqm": request.query_params.get("min_sqm") or "",
-        "min_floor": request.query_params.get("min_floor") or "",
-    }
+def listings(request: Request) -> dict:
+    """Filtered, sorted listings for the whole country. Filters and sort come from the query string
+    (see listing_index.Query); no query means everything, newest relevance first."""
+    from blixtbo import listing_index
+    from blixtbo.db import SessionLocal
+
+    query = listing_index.Query.from_params(request.query_params)
     client = public_listings_client()
     try:
-        rows = public_listings.collect(client, filters)
+        index = public_listings.snapshot_index(client, SessionLocal)
     finally:
         client.close()
-    return {"listings": [public_listings.to_listing(row) for row in rows]}
+    limit = request.query_params.get("limit")
+    items, total = index.search(query, limit=int(limit) if (limit or "").isdigit() else None, offset=int(request.query_params.get("offset") or 0) if (request.query_params.get("offset") or "").isdigit() else 0)
+    return {"listings": items, "total": total, "sort": query.sort, "facets": index.facets()}
+
+
+@app.get("/listings/count")
+def listings_count(request: Request) -> dict:
+    """Matching listings for a set of filters, without the listings. Drives the live count in the filter sheet."""
+    from blixtbo import listing_index
+    from blixtbo.db import SessionLocal
+
+    query = listing_index.Query.from_params(request.query_params)
+    client = public_listings_client()
+    try:
+        index = public_listings.snapshot_index(client, SessionLocal)
+    finally:
+        client.close()
+    return {"total": index.count(query), "all": index.n}
+
+
+@app.get("/geo/kommuner")
+def geo_kommuner() -> dict:
+    """All 290 kommuner (SCB codes and names) with their län and centre, for the location picker."""
+    from blixtbo import geo
+
+    return {
+        "lan": geo.lan_list(),
+        "kommuner": [{"code": k["code"], "name": k["name"], "lanCode": k["lan"], "lat": k["lat"], "lon": k["lon"], "centre": k["centre"]} for k in geo.kommuner()],
+    }
 
 
 def public_listings_client():
@@ -728,7 +985,7 @@ def _application_entitlement(user: User) -> dict | None:
 
 
 def applications_sent(db: Session, user_id: str, exclude_job_id: str | None = None) -> int:
-    query = db.query(Job).filter(Job.user_id == user_id, Job.kind == "apply", Job.status != "failed")
+    query = db.query(Job).filter(Job.user_id == user_id, Job.kind == "apply", Job.status.notin_(("failed", "cancelled")))
     if exclude_job_id:
         query = query.filter(Job.id != exclude_job_id)
     return query.count()
@@ -744,9 +1001,13 @@ def apply(listing_id: str, body: dict, user: User = Depends(require_user), db: S
     site = landlords.landlord(source_id)
     if site is None:
         raise HTTPException(status_code=404, detail="Den hyresvärden finns inte.")
-    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id, status="active").one_or_none()
-    if login is None:
-        raise HTTPException(status_code=409, detail="Kontot är inte kopplat.")
+    login = db.query(LandlordLogin).filter_by(user_id=user.id, source_id=source_id).one_or_none()
+    if login is None or login.status != "active":
+        from blixtbo.account_steps import for_login
+
+        step = for_login(login)
+        detail = f"Inget skickades. {step['title']}." if step.get("title") else f"Inget skickades. Du har inget konto kopplat hos {site.name} än."
+        raise HTTPException(status_code=409, detail=detail.replace("….", "…").replace("..", "."))
     payload = build_apply_payload(listing_id, body)
     if (site.binding_apply or site.message_apply) and not payload.get("confirmed"):
         raise HTTPException(status_code=409, detail="Bekräfta i appen innan något skickas.")
@@ -755,6 +1016,86 @@ def apply(listing_id: str, body: dict, user: User = Depends(require_user), db: S
     db.add(Job(user_id=user.id, source_id=source_id, kind="apply", payload=json.dumps(payload, ensure_ascii=False)))
     db.commit()
     return {"queued": True, "listing_id": listing_id}
+
+
+def _apply_job_listing(job: Job) -> str:
+    try:
+        return str(json.loads(job.payload or "{}").get("listing_id") or "")
+    except ValueError:
+        return ""
+
+
+@app.post("/listings/{listing_id}/apply/cancel")
+def cancel_apply(listing_id: str, user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+    """GB-55 undo: take back an application that is still waiting in the queue. One that was sent is never touched."""
+    jobs = db.query(Job).filter(Job.user_id == user.id, Job.kind == "apply").order_by(Job.run_at.desc()).limit(100).all()
+    job = next((item for item in jobs if _apply_job_listing(item) == listing_id), None)
+    if job is None:
+        return {"cancelled": False, "state": "none", "listing_id": listing_id}
+    if job.status == "queued":
+        changed = (
+            db.query(Job)
+            .filter(Job.id == job.id, Job.status == "queued")
+            .update({"status": "cancelled", "last_error": "cancelled_by_user"}, synchronize_session=False)
+        )
+        db.commit()
+        if changed:
+            return {"cancelled": True, "state": "cancelled", "listing_id": listing_id}
+        db.refresh(job)
+    state = {"cancelled": "cancelled", "done": "sent", "failed": "failed"}.get(job.status, "sending")
+    return {"cancelled": job.status == "cancelled", "state": state, "listing_id": listing_id}
+
+
+def application_state(job: Job) -> dict:
+    """GB-62: what really happened to one swipe-yes. "sent" only when the landlord took it."""
+    from blixtbo.outcomes import notice
+
+    name = landlords.landlord_name(job.source_id)
+    code = (job.last_error or "").strip()
+    if job.status in ("queued", "running", None):
+        state, title = "queued", f"Köad hos {name}"
+    elif job.status == "done" and code in ("", "applied", "already_applied"):
+        state, title = "sent", (f"Redan anmäld hos {name}" if code == "already_applied" else f"Skickad till {name}")
+    elif job.status == "done":
+        state, title = "not_sent", notice(code, name)[0]
+    elif job.status in ("waiting_bankid",) or code == "needs_bankid":
+        state, title = "waiting", f"Logga in hos {name} för att ansöka"
+    elif job.status == "waiting_user":
+        state = "waiting"
+        title = {
+            "needs_confirmation": f"Bekräfta ansökan till {name} i appen",
+            "session_expired": f"Logga in hos {name} för att ansöka",
+            "password_changed": f"Logga in hos {name} för att ansöka",
+            "apply_manual": f"Ansök själv hos {name}",
+        }.get(code, notice(code, name)[0])
+    elif job.status == "cancelled":
+        state, title = "cancelled", "Ångrad. Inget skickades."
+    elif code == "apply_manual":
+        state, title = "waiting", f"Ansök själv hos {name}"
+    elif code in ("needs_bankid", "session_expired", "password_changed", "no_account"):
+        state, title = "waiting", f"Logga in hos {name} för att ansöka"
+    else:
+        state, title = "not_sent", f"Skickades inte till {name}"
+    return {
+        "listing_id": _apply_job_listing(job),
+        "source_id": job.source_id,
+        "state": state,
+        "title": title,
+        "code": code if state != "sent" else "",
+        "at": job.run_at.isoformat() if job.run_at else None,
+    }
+
+
+@app.get("/listings/applications")
+def application_states(user: User = Depends(require_user), db: Session = Depends(get_db)) -> dict:
+    """The newest state per listing for the signed-in user's swipe-yes applications."""
+    jobs = db.query(Job).filter(Job.user_id == user.id, Job.kind == "apply").order_by(Job.run_at.desc()).limit(300).all()
+    seen: dict[str, dict] = {}
+    for job in jobs:
+        item = application_state(job)
+        if item["listing_id"] and item["listing_id"] not in seen:
+            seen[item["listing_id"]] = item
+    return {"applications": list(seen.values())}
 
 
 def _totp_ok(user: User, code: str) -> bool:
@@ -898,3 +1239,17 @@ def reviews_admin(rating: str | None = None, owner: User = Depends(require_owner
 from blixtbo.support import register as register_support
 
 register_support(app, get_db, require_user)
+
+
+from blixtbo import live_api  # noqa: E402  GB-57
+
+live_api.register(app, require_user)
+
+
+from blixtbo import bostadsbot  # noqa: E402  GB-59bot
+
+bostadsbot.register(app, get_db, require_user)
+
+from blixtbo import authmail  # noqa: E402  GB-58 smtp
+
+authmail.register(app, get_db, require_user)

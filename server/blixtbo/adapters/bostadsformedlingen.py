@@ -4,7 +4,7 @@ import re
 
 import httpx
 
-from blixtbo.adapters.common import absolute, captcha, input_values, request
+from blixtbo.adapters.common import absolute, captcha, input_values, photo_urls, request
 from blixtbo.guard import RobotsBlocked, SiteGuard
 from blixtbo.steps import StepResult, finished, paused
 
@@ -177,6 +177,23 @@ def session(client: httpx.Client, cookie: str, kind: str, payload: dict, guard: 
     return finished("Intresseanmälan skickad till Bostadsförmedlingen", BINDING + " Anmälningen är skickad.", "applied")
 
 
+def _point(lat, lon) -> tuple[float, float] | None:
+    try:
+        la, lo = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None
+    if not (55.0 <= la <= 69.5 and 10.0 <= lo <= 24.5):
+        return None
+    return round(la, 5), round(lo, 5)
+
+
+def _int(value) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
+
+
 def parse_ads(data) -> list[dict]:
     if not isinstance(data, list):
         return []
@@ -184,23 +201,72 @@ def parse_ads(data) -> list[dict]:
     for row in data:
         if not isinstance(row, dict) or not row.get("LagenhetId"):
             continue
-        found.append(
-            {
-                "id": f"bf-{row.get('LagenhetId')}",
-                "source_id": "bostadsformedlingen",
-                "lagenhet_id": str(row.get("LagenhetId")),
-                "annons_id": str(row.get("AnnonsId") or ""),
-                "address": str(row.get("Gatuadress") or "Bostad"),
-                "area": str(row.get("Stadsdel") or ""),
-                "city": str(row.get("Kommun") or "Stockholm"),
-                "rent": int(row.get("Hyra") or 0),
-                "sqm": int(row.get("Yta") or 0),
-                "rooms": int(row.get("AntalRum") or 0),
-                "floor": int(row.get("Vaning") or 0),
-                "landlord": "",
-                "queue": str(row.get("Ko") or ""),
-                "url": absolute(ORIGIN, str(row.get("Url") or "")),
-                "binding": True,
-            }
-        )
+        item = {
+            "id": f"bf-{row.get('LagenhetId')}",
+            "source_id": "bostadsformedlingen",
+            "lagenhet_id": str(row.get("LagenhetId")),
+            "annons_id": str(row.get("AnnonsId") or ""),
+            "address": str(row.get("Gatuadress") or "Bostad"),
+            "area": str(row.get("Stadsdel") or ""),
+            "city": str(row.get("Kommun") or "Stockholm"),
+            "rent": _int(row.get("Hyra")) or _int(row.get("LagstaHyran")),
+            "sqm": _int(row.get("Yta")) or _int(row.get("LagstaYtan")),
+            "rooms": _int(row.get("AntalRum")) or _int(row.get("LagstaAntalRum")),
+            "landlord": "Bostadsförmedlingen",
+            "queue": str(row.get("KoNamn") or row.get("Ko") or ""),
+            "url": absolute(ORIGIN, str(row.get("Url") or "")),
+            "binding": True,
+            "published_at": str(row.get("AnnonseradFran") or "").strip(),
+            "deadline_at": str(row.get("AnnonseradTill") or "").strip(),
+            "move_in": str(row.get("Inflyttningsdatum") or "").strip(),
+            "housing_type": str(row.get("Lagenhetstyp") or "").strip(),
+            "photos": photo_urls(row.get("Bilder"), row.get("Bild"), row.get("BildUrl"), row.get("images"), row.get("photos")),
+        }
+        if "Vaning" in row and row.get("Vaning") is not None:
+            item["floor"] = int(row.get("Vaning") or 0)
+        point = _point(row.get("KoordinatLatitud"), row.get("KoordinatLongitud"))
+        if point:
+            item["lat"], item["lon"] = point
+        special = []
+        if row.get("Student") or "student" in item["housing_type"].lower():
+            special.append("student")
+        if row.get("Ungdom") or row.get("KompisUngdom") or "ungdom" in item["housing_type"].lower():
+            special.append("youth")
+        if row.get("Senior") or "senior" in item["housing_type"].lower():
+            special.append("senior")
+        short = bool(row.get("Korttid")) or "korttid" in item["housing_type"].lower()
+        if short:
+            special.append("short")
+        item["special"] = special
+        item["contract"] = "korttid" if short else "tillsvidare"
+        item["queue_type"] = "snabben" if row.get("BostadSnabbt") or row.get("Bostadssnabben") else "kotid"
+        amenities = []
+        if row.get("Balkong"):
+            amenities.append("balcony")
+        if row.get("Hiss"):
+            amenities.append("elevator")
+        if row.get("Nyproduktion"):
+            amenities.append("newbuild")
+        if row.get("TillgangligNedsattRorelseformaga"):
+            amenities.append("accessible")
+        item["amenities"] = amenities
+        features = []
+        if item["housing_type"]:
+            features.append(item["housing_type"])
+        if row.get("Balkong"):
+            features.append("Balkong")
+        if row.get("Hiss"):
+            features.append("Hiss")
+        if row.get("Nyproduktion"):
+            features.append("Nyproduktion")
+        # GB-62: a new-build ad (ProjektId, "Antal" flats) has no single Hyra/Yta, only the lowest and highest.
+        # Show the real range instead of 0 kr / 0 m².
+        if not _int(row.get("Hyra")) and _int(row.get("HogstaHyran")) > item["rent"]:
+            item["rent_max"] = _int(row.get("HogstaHyran"))
+        if not _int(row.get("Yta")) and _int(row.get("HogstaYtan")) > item["sqm"]:
+            item["sqm_max"] = _int(row.get("HogstaYtan"))
+        if _int(row.get("Antal")) > 1:
+            features.append(f"{_int(row.get('Antal'))} lägenheter")
+        item["features"] = features
+        found.append(item)
     return found

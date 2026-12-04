@@ -8,6 +8,7 @@ import { CustomLandlords } from "@/components/custom-landlords";
 import { LandlordLogo } from "@/components/landlord-logo";
 import { IconChevron } from "@/components/icons";
 import { Button, PrivacyNote, cx } from "@/components/ui";
+import { waitingConnections, waitingReason } from "@/lib/connection-wait";
 import { formatDayMonth } from "@/lib/format";
 import { cloudReady, putJson } from "@/lib/landlord-cloud";
 import { useStore } from "@/lib/store";
@@ -54,6 +55,7 @@ export function Connections() {
   }, []);
 
   const builtin = store.sources.filter((source) => !store.customLandlords.some((item) => item.id === source.id));
+  const waitingList = waitingConnections(store.connections, builtin);
   const connected = builtin.filter((source) => store.connections[source.id]?.status === "connected").length;
 
   return (
@@ -66,6 +68,21 @@ export function Connections() {
       <p className="mt-2 max-w-lg text-sm leading-relaxed text-soft">
         {connected} av {builtin.length} kopplade. Ansökan skickas bara dit kontot är kopplat.
       </p>
+      {waitingList.length > 0 ? (
+        <div className="mt-5 rounded-3xl border border-clay bg-card p-4" role="status">
+          <p className="text-sm font-semibold text-clay">
+            {waitingList.length === 1 ? "1 koppling väntar på dig" : `${waitingList.length} kopplingar väntar på dig`}
+          </p>
+          <ul className="mt-2 space-y-1 text-sm text-soft">
+            {waitingList.map((item) => (
+              <li key={item.sourceId}>
+                <span className="font-medium text-ink">{item.name}:</span> {item.reason}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-sm text-soft">Utan inloggning skickas ingen ansökan dit. Bara du kan logga in hos hyresvärden.</p>
+        </div>
+      ) : null}
       <div className="mt-5">
         <PrivacyNote />
       </div>
@@ -89,7 +106,9 @@ export function Connections() {
                     ? "Kräver dig"
                     : link?.status === "pending"
                       ? "Väntar"
-                      : "Inte kopplad";
+                      : !source.automated
+                        ? "Kan inte kopplas än"
+                        : "Inte kopplad";
           const line = keepaliveLine(link);
           const fee = link?.keepaliveStrategy === "fee_reminder" || FEE_SOURCES.has(source.id);
           return (
@@ -102,6 +121,9 @@ export function Connections() {
                     <h2 className="mt-1 text-lg font-semibold tracking-tight">{source.name}</h2>
                     <p className="mt-1 text-sm leading-relaxed text-soft">{source.blurb}</p>
                     {line ? <p className="mt-2 text-sm text-ink">{line}</p> : null}
+                    {link?.status === "needs_user" || link?.status === "needs_bankid" ? (
+                      <p className="mt-2 text-sm text-clay">{waitingReason(link.detail, link.status)}</p>
+                    ) : null}
                   </div>
                 </div>
                 <span className={cx("shrink-0 rounded-full px-2.5 py-1 text-xs font-medium", on ? "bg-pine-soft text-pine-deep" : waiting ? "bg-paper-deep text-clay" : "bg-paper-deep text-soft")}>
@@ -123,13 +145,26 @@ export function Connections() {
                   </div>
                 </div>
               ) : (
-                <div className="mt-4 flex gap-2">
-                  <Button size="sm" onClick={() => setSheet({ id: source.id, intent: "login" })}>
-                    {needsPassword ? "Uppdatera lösenord" : "Logga in"}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setSheet({ id: source.id, intent: "signup" })}>
-                    Skapa konto
-                  </Button>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {source.automated ? (
+                    <>
+                      <Button size="sm" onClick={() => setSheet({ id: source.id, intent: "login" })}>
+                        {needsPassword ? "Uppdatera lösenord" : waiting ? "Fortsätt" : "Logga in"}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setSheet({ id: source.id, intent: "signup" })}>
+                        {source.canCreate ? "Skapa konto" : "Inget konto?"}
+                      </Button>
+                      {waiting ? (
+                        <button type="button" className="ml-auto text-sm text-clay" onClick={() => store.disconnect(source.id)}>
+                          Ta bort
+                        </button>
+                      ) : null}
+                    </>
+                  ) : (
+                    <Button size="sm" variant="outline" onClick={() => setSheet({ id: source.id, intent: "login" })}>
+                      Så söker du hos {source.name}
+                    </Button>
+                  )}
                 </div>
               )}
               {fee && (on || waiting) ? (

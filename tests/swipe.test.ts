@@ -3,12 +3,18 @@ import test from "node:test";
 import {
   DOWN_THRESHOLD,
   HORIZONTAL_THRESHOLD,
+  EXIT_MS,
+  STACK_SIZE,
   decideHorizontal,
+  exitDistance,
+  stackOf,
+  stackProgress,
   exitDocumentFullscreen,
   fullscreenApiEnabled,
   gestureOnRelease,
   lockAxis,
   nextPhotoIndex,
+  isInteractiveTarget,
   requestElementFullscreen,
   swipeAction,
 } from "../lib/swipe.ts";
@@ -194,4 +200,46 @@ test("leaving fullscreen only exits when this element is the fullscreen element"
     element,
   );
   assert.equal(exited, true);
+});
+
+test("isInteractiveTarget treats buttons and links as interactive, including text-node targets", () => {
+  assert.equal(isInteractiveTarget(null), false);
+  assert.equal(isInteractiveTarget({} as EventTarget), false);
+
+  const button = { closest(selector: string) { return selector === "a, button" ? this : null; } };
+  assert.equal(isInteractiveTarget(button as unknown as EventTarget), true);
+
+  const text = { parentElement: button };
+  assert.equal(isInteractiveTarget(text as unknown as EventTarget), true);
+
+  const paragraph = { closest(selector: string) { return selector === "a, button" ? null : null; } };
+  assert.equal(isInteractiveTarget(paragraph as unknown as EventTarget), false);
+});
+
+test("a swiped card leaves fully past the screen edge, in the swipe direction", () => {
+  assert.ok(exitDistance("yes", 390) >= 560);
+  assert.ok(exitDistance("no", 390) <= -560);
+  assert.ok(exitDistance("yes", 1440) > 1440);
+  assert.equal(exitDistance("yes", 800), -exitDistance("no", 800));
+});
+
+test("the card underneath moves up with the drag and is done at the swipe threshold", () => {
+  assert.equal(stackProgress(0), 0);
+  assert.equal(stackProgress(55), 0.5);
+  assert.equal(stackProgress(-55), 0.5);
+  assert.equal(stackProgress(HORIZONTAL_THRESHOLD), 1);
+  assert.equal(stackProgress(900), 1);
+});
+
+test("the stack keeps at least two cards and keeps listing order and ids", () => {
+  assert.ok(STACK_SIZE >= 2);
+  const all = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+  assert.deepEqual(stackOf(all).map((item) => item.id), ["a", "b", "c"]);
+  assert.deepEqual(stackOf(all.slice(1)).map((item) => item.id), ["b", "c", "d"]);
+  assert.deepEqual(stackOf([{ id: "only" }]).map((item) => item.id), ["only"]);
+  assert.deepEqual(stackOf([]), []);
+});
+
+test("the exit animation is short enough to feel instant and long enough to see", () => {
+  assert.ok(EXIT_MS >= 200 && EXIT_MS <= 350);
 });

@@ -115,6 +115,50 @@
   transition: none;
 }
 
+/* Feed deck (GB-55): every card is its own element keyed by listing id.
+   The top card flies off and is removed; the cards underneath rise with --p (0..1). */
+.deck {
+  --p: 0;
+}
+
+.deck-layer {
+  transform-origin: 50% 100%;
+  backface-visibility: hidden;
+  transition: transform 0.26s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.deck-under {
+  transform: translate3d(0, calc((var(--d) - var(--p)) * 10px), 0)
+    scale(calc(1 - (var(--d) - var(--p)) * 0.045));
+}
+
+.deck[data-drag="1"] .deck-layer {
+  transition: none;
+}
+
+.deck-card {
+  will-change: transform;
+  transition: transform 0.26s cubic-bezier(0.2, 0.7, 0.2, 1);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.deck-card.is-dragging {
+  transition: none;
+}
+
+/* "Ångra senaste": the card comes back from the side it left. */
+@keyframes deck-enter {
+  from {
+    transform: translate3d(var(--enter-x, 0px), 0, 0) rotate(var(--enter-r, 0deg));
+  }
+}
+
+.deck-enter {
+  animation: deck-enter 0.34s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
 @keyframes paywall-fade {
   from {
     opacity: 0;
@@ -151,7 +195,13 @@
     animation: none;
   }
 
-  .swipe-move {
+  .swipe-move,
+  .deck-layer,
+  .deck-card {
     transition: none;
+  }
+
+  .deck-enter {
+    animation: none;
   }
 }

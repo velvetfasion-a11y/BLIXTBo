@@ -37,8 +37,11 @@ def send_email(*, to: str, subject: str, body: str) -> bool:
     message["Subject"] = " ".join((subject or "").split())[:200] or "Blixtbo"
     message.set_content(body or "")
     try:
-        with smtplib.SMTP(host, int(settings.smtp_port or 587), timeout=10) as client:
-            if settings.smtp_tls:
+        port = int(settings.smtp_port or 587)
+        # GB-58: Zoho uses SSL on 465. Other ports keep STARTTLS.
+        client_class = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+        with client_class(host, port, timeout=10) as client:
+            if settings.smtp_tls and port != 465:
                 client.starttls()
             if (settings.smtp_user or "").strip():
                 client.login(settings.smtp_user, settings.smtp_password)

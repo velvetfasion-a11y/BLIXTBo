@@ -41,7 +41,7 @@ def allowlist(source_id: str) -> frozenset[tuple[str, str]]:
         return frozenset(
             {
                 ("POST", "/api/v1/user/profile/login"),
-                ("GET", "/api/v1/user/token/verify/"),
+                ("POST", "/api/v1/user/token/verify/"),  # homeq.se checks a token with POST {token}
             }
         )
     if source_id in SITES:

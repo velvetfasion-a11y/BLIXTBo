@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from blixtbo.adapters.common import captcha, has_field, request
+from blixtbo.adapters.common import captcha, has_field, photo_urls, request
 from blixtbo.guard import RobotsBlocked, SiteGuard
 from blixtbo.steps import StepResult, finished, paused
 
@@ -106,23 +106,28 @@ def parse_page(text: str, content_type: str = "") -> list[dict]:
         if not isinstance(row, dict) or not row.get("id"):
             continue
         street = str(row.get("street") or row.get("address") or "Bostad")
-        found.append(
-            {
-                "id": f"qasa-{row.get('id')}",
-                "source_id": "qasa",
-                "qasa_id": str(row.get("id")),
-                "address": street,
-                "area": str(row.get("area") or ""),
-                "city": str(row.get("city") or ""),
-                "rent": int(row.get("monthlyCost") or row.get("rent") or 0),
-                "sqm": int(row.get("squareMeters") or row.get("sqm") or 0),
-                "rooms": int(float(row.get("rooms") or row.get("roomCount") or 1)),
-                "floor": int(row.get("floor") or 0),
-                "landlord": "Privat hyresvärd",
-                "url": str(row.get("url") or f"{ORIGIN}/se/sv/home/{row.get('id')}"),
-                "message": True,
-            }
-        )
+        item = {
+            "id": f"qasa-{row.get('id')}",
+            "source_id": "qasa",
+            "qasa_id": str(row.get("id")),
+            "address": street,
+            "area": str(row.get("area") or ""),
+            "city": str(row.get("city") or ""),
+            "rent": int(row.get("monthlyCost") or row.get("rent") or 0),
+            "sqm": int(row.get("squareMeters") or row.get("sqm") or 0),
+            "rooms": int(float(row.get("rooms") or row.get("roomCount") or 1)),
+            "landlord": "Privat hyresvärd",
+            "url": str(row.get("url") or f"{ORIGIN}/se/sv/home/{row.get('id')}"),
+            "message": True,
+            "photos": photo_urls(row.get("images"), row.get("photos"), row.get("imageUrl"), row.get("image")),
+            "published_at": str(row.get("publishedAt") or row.get("published_at") or row.get("createdAt") or "").strip(),
+            "deadline_at": str(row.get("deadlineAt") or row.get("deadline") or "").strip(),
+            "move_in": str(row.get("moveIn") or row.get("earliestMoveIn") or "").strip(),
+            "housing_type": str(row.get("type") or row.get("rentalType") or "").strip(),
+        }
+        if row.get("floor") is not None and row.get("floor") != "":
+            item["floor"] = int(row.get("floor") or 0)
+        found.append(item)
     return found
 
 

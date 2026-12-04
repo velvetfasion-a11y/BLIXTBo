@@ -50,3 +50,15 @@ ui-debug.log
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# secrets, keys, dumps and local backups (never commit)
+*.key
+*service-account*.json
+*serviceAccount*.json
+*.sql
+*.dump
+*.sqlite
+*.sqlite3
+/backups/
+*.bak
+server.env

@@ -74,7 +74,7 @@ function PaymentForm({
 
   return (
     <div className="mt-4 space-y-4">
-      <ExpressCheckoutElement onConfirm={() => void confirm()} />
+      <ExpressCheckoutElement options={{ paymentMethods: { amazonPay: "never" } }} onConfirm={() => void confirm()} />
       <PaymentElement options={{ layout: "tabs", wallets: { applePay: "never", googlePay: "never" } }} />
       {error ? <p className="text-sm text-danger">{error}</p> : null}
       <Button size="lg" className="w-full" disabled={!stripe || busy} onClick={() => void confirm()}>
@@ -135,6 +135,7 @@ function PaywallBody({ onClose }: { onClose: () => void }) {
   const store = useStore();
   const [error, setError] = useState("");
   const [secret, setSecret] = useState("");
+  const [consent, setConsent] = useState(false);
   const [intentType, setIntentType] = useState<"setup" | "payment">("setup");
   const [done, setDone] = useState(false);
   const price = premiumPriceKr();
@@ -160,7 +161,7 @@ function PaywallBody({ onClose }: { onClose: () => void }) {
       return;
     }
     if (!firebaseConfigured() || !firebaseAuth().currentUser) {
-      setError("Logga in med Google så att betalningen stannar i appen.");
+      setError("Logga in först, så att Premium kopplas till ditt konto.");
       return;
     }
     try {
@@ -180,6 +181,10 @@ function PaywallBody({ onClose }: { onClose: () => void }) {
   }
 
   function pay() {
+    if (!consent) {
+      setError("Kryssa i rutan om villkor och ångerrätt först.");
+      return;
+    }
     const native = appleIap();
     if (native) {
       native.postMessage({ product: "blixtbo_premium_monthly", priceKr: price });
@@ -227,20 +232,38 @@ function PaywallBody({ onClose }: { onClose: () => void }) {
           <p className="mt-5 text-center font-serif text-3xl tracking-[-0.03em]">
             {price} kr<span className="text-base text-soft">/mån</span>
           </p>
-          <p className="mt-3 text-center text-sm leading-relaxed text-soft">
-            Genom att betala godkänner du{" "}
-            <Link href="/villkor" className="font-medium text-ink underline decoration-pine/30 underline-offset-4">
-              villkoren
-            </Link>
-            .
+          <p className="mt-2 text-center text-sm leading-relaxed text-soft">
+            Dras varje månad tills du säger upp. Ingen bindningstid. Säg upp när du vill under Inställningar.
           </p>
+          <label className="mt-4 flex items-start gap-3 rounded-2xl bg-paper-deep px-4 py-3 text-left text-sm leading-relaxed text-soft">
+            <input
+              type="checkbox"
+              className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-pine,#146048)]"
+              checked={consent}
+              onChange={(event) => {
+                setConsent(event.target.checked);
+                if (event.target.checked) setError("");
+              }}
+            />
+            <span>
+              Jag godkänner{" "}
+              <Link href="/villkor" className="font-medium text-ink underline decoration-pine/30 underline-offset-4">
+                villkoren
+              </Link>{" "}
+              och vill att Premium startar direkt. Jag vet att jag har{" "}
+              <Link href="/angerratt" className="font-medium text-ink underline decoration-pine/30 underline-offset-4">
+                14 dagars ångerrätt
+              </Link>
+              .
+            </span>
+          </label>
           {error ? (
             <p className="mt-3 text-center text-sm text-danger" role="alert">
               {error}
             </p>
           ) : null}
           {secret && stripePromise && !appleIap() ? (
-            <Elements stripe={stripePromise} options={{ clientSecret: secret, appearance }}>
+            <Elements stripe={stripePromise} options={{ clientSecret: secret, appearance, locale: "sv" }}>
               <PaymentForm intentType={intentType} onSuccess={() => void succeed()} />
             </Elements>
           ) : (

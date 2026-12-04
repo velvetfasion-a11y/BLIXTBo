@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { Boot } from "@/components/boot";
 import { ReviewPrompt } from "@/components/review-prompt";
-import { IconBell, IconHome, IconList, IconUser } from "@/components/icons";
+import { IconBell, IconBot, IconBuilding, IconHome, IconList, IconUser } from "@/components/icons";
 import { Wordmark } from "@/components/mark";
 import { cx } from "@/components/ui";
 import { useStore } from "@/lib/store";
@@ -13,6 +13,8 @@ import { useStore } from "@/lib/store";
 const TABS = [
   { href: "/hem", label: "Hem", icon: IconHome },
   { href: "/koll", label: "Koll", icon: IconList },
+  { href: "/bot", label: "Boten", icon: IconBot },
+  { href: "/bostadsratter", label: "Bostadsrätter", icon: IconBuilding },
   { href: "/notiser", label: "Notiser", icon: IconBell },
   { href: "/profil", label: "Profil", icon: IconUser },
 ];
@@ -96,7 +98,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             Hjälp
           </Link>
         </div>
-        <div className="mx-auto grid max-w-lg grid-cols-4 px-2 pt-1 pb-[max(0.55rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto grid max-w-lg grid-cols-6 px-1 pt-1 pb-[max(0.55rem,env(safe-area-inset-bottom))]">
           {TABS.map((tab) => {
             const active = path === tab.href;
             const Icon = tab.icon;
@@ -105,7 +107,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 key={tab.href}
                 href={tab.href}
                 aria-current={active ? "page" : undefined}
-                className={cx("relative flex flex-col items-center gap-1 py-1 text-[11px]", active ? "text-ink" : "text-faint")}
+                className={cx("relative flex flex-col items-center gap-1 px-0.5 py-1 text-center text-[11px] leading-tight", active ? "text-ink" : "text-faint")}
               >
                 <Icon className="h-6 w-6" />
                 {tab.label}

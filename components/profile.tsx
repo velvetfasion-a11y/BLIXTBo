@@ -30,7 +30,7 @@ export function Profile() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{user.name}</h1>
           <p className="text-sm text-soft">{user.email}</p>
-          <p className="mt-1 text-sm text-soft">{user.method === "google" ? "Google" : user.method === "apple" ? "Apple" : "Engångskod till e-post"}</p>
+          <p className="mt-1 text-sm text-soft">{user.method === "google" ? "Google" : user.method === "apple" ? "Apple" : "E-post och lösenord"}</p>
         </div>
       </div>
       <div className="mt-5 rounded-3xl bg-card px-4 py-4 ring-1 ring-line">

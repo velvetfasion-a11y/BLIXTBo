@@ -8,6 +8,7 @@ const OFFER = new Set(["erbjuden", "accepterad", "avbojd", "kontrakt"]);
 export type CloudState = {
   user: Persisted["user"];
   filters: Persisted["filters"];
+  savedFilters?: Persisted["savedFilters"];
   prefs: Persisted["prefs"];
   waiting: WaitingSpot[];
   applications: Application[];
@@ -33,6 +34,7 @@ export async function pushState(uid: string, state: Persisted) {
       method: state.user.method,
       profile: state.user.profile,
       filters: state.filters,
+      savedFilters: state.savedFilters ?? [],
       prefs: state.prefs,
       waiting: state.waiting,
       updatedAt: new Date().toISOString(),
@@ -96,6 +98,7 @@ export async function pullState(uid: string): Promise<CloudState | null> {
         }
       : null,
     filters: data.filters ?? defaultFilters,
+    savedFilters: Array.isArray(data.savedFilters) ? data.savedFilters : [],
     prefs: data.prefs ?? { newListings: true, fees: true, status: true, keepQueues: true },
     waiting: Array.isArray(data.waiting) ? data.waiting : [],
     applications,

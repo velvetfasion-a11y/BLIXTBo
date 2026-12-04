@@ -40,10 +40,10 @@ export function AuthBootstrap() {
       const finish = async (input: Parameters<typeof completeSignIn>[1]) => {
         const outcome = await completeSignIn(storeRef.current, input);
         if (!outcome.ok) {
-          setAuthFlow({ opening: null, error: outcome.message });
+          setAuthFlow({ opening: null, error: outcome.message, verify: outcome.verify ?? "" });
           return;
         }
-        setAuthFlow({ opening: null, error: "" });
+        setAuthFlow({ opening: null, error: "", verify: "" });
         routerRef.current.push("/guide");
       };
 
@@ -72,6 +72,14 @@ export function AuthBootstrap() {
         if (getAuthFlow().opening) return;
         const method = methodFromUser(user);
         if (!method) return;
+        if (method === "email" && !user.emailVerified) {
+          // GB-54: they may have just clicked the link in Firebase's mail. Re-read before asking again.
+          void import("@/lib/firebase/email-auth")
+            .then(({ refreshVerified }) => refreshVerified(user))
+            .catch(() => null)
+            .then(() => finish({ user, method }));
+          return;
+        }
         void finish({ user, method });
       });
     }

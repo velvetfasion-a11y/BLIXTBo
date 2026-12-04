@@ -2,7 +2,7 @@ import type { User as FirebaseUser, UserCredential } from "firebase/auth";
 import { accountFromProvider, providerMethod, rememberProviderName } from "@/lib/firebase/auth";
 import type { User } from "@/lib/types";
 
-type Method = "google" | "apple";
+type Method = "google" | "apple" | "email";
 
 /** The two store actions sign-in needs. */
 export type SignInStore = {
@@ -10,7 +10,7 @@ export type SignInStore = {
   attachGoogle: (uid: string) => Promise<void>;
 };
 
-export type SignInOutcome = { ok: true } | { ok: false; message: string };
+export type SignInOutcome = { ok: true } | { ok: false; message: string; verify?: string };
 
 const SLOW_MS = 8000;
 const inflight = new Map<string, Promise<SignInOutcome>>();
@@ -20,11 +20,12 @@ export function methodFromUser(user: FirebaseUser): Method | null {
   const ids = user.providerData.map((item) => item.providerId);
   if (ids.includes("apple.com") && !ids.includes("google.com")) return "apple";
   if (ids.includes("google.com")) return "google";
+  if (ids.includes("password")) return "email";
   return null;
 }
 
 function accountFromUser(user: FirebaseUser, method: Method) {
-  const providerId = method === "apple" ? "apple.com" : "google.com";
+  const providerId = method === "apple" ? "apple.com" : method === "email" ? "password" : "google.com";
   const info = user.providerData.find((item) => item.providerId === providerId);
   const name = (user.displayName || info?.displayName || "").trim();
   const email = (user.email || info?.email || user.providerData.find((item) => item.email)?.email || "").trim();
@@ -72,9 +73,18 @@ async function run(
   user: FirebaseUser,
   input: { credential?: UserCredential; method?: Method | null },
 ): Promise<SignInOutcome> {
-  const method: Method | null = input.credential ? providerMethod(input.credential, input.method ?? null) : (input.method ?? methodFromUser(user));
+  const method: Method | null =
+    input.method === "email"
+      ? "email"
+      : input.credential
+        ? providerMethod(input.credential, input.method ?? null)
+        : (input.method ?? methodFromUser(user));
   if (!method) return { ok: false, message: "Det gick inte att logga in. Försök igen." };
-  const account = input.credential ? accountFromProvider(input.credential, method) : accountFromUser(user, method);
+  // GB-54: an e-post account is used only after its address is confirmed (the API refuses it before that).
+  if (method === "email" && !user.emailVerified) {
+    return { ok: false, message: "", verify: user.email || "" };
+  }
+  const account = input.credential && method !== "email" ? accountFromProvider(input.credential, method) : accountFromUser(user, method);
   if (!account.email.includes("@")) {
     const { signOutGoogle } = await import("@/lib/firebase/auth");
     await signOutGoogle().catch(() => undefined);

@@ -1,5 +1,6 @@
 "use client";
 
+import { DistanceLine } from "@/components/distance-line";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -13,7 +14,10 @@ import { activeForSource, applicationLimit, limitCounter } from "@/lib/limits";
 import { landlordLabel } from "@/lib/landlord-logos";
 import { queueAlert, queuePlace } from "@/lib/profile";
 import { useStore } from "@/lib/store";
-import type { AppStatus, Queue } from "@/lib/types";
+import type { Application, AppStatus, Queue } from "@/lib/types";
+import { cloudReady } from "@/lib/landlord-cloud";
+import { supportFetch } from "@/lib/support-client";
+import { deliveryLabel } from "@/lib/delivery";
 
 const STATUS: Record<AppStatus, { label: string; tone: "info" | "gold" | "pine" | "danger" }> = {
   skickad: { label: "Skickad", tone: "info" },
@@ -25,6 +29,17 @@ const STATUS: Record<AppStatus, { label: string; tone: "info" | "gold" | "pine" 
   nekad: { label: "Nekad", tone: "danger" },
   aterkallad: { label: "Tillbakadragen", tone: "danger" },
 };
+
+const DELIVERY_TONE = { queued: "info", sent: "info", waiting: "gold", not_sent: "danger", cancelled: "danger" } as const;
+
+/** Before the landlord answers, the pill shows what really happened to the application (GB-62). */
+function pillFor(application: Application) {
+  const label = deliveryLabel(application);
+  if (label && application.delivery && (application.status === "skickad" || application.status === "aterkallad")) {
+    return { label, tone: DELIVERY_TONE[application.delivery] };
+  }
+  return STATUS[application.status];
+}
 
 const OFFER_STATUS = new Set<AppStatus>(["erbjuden", "accepterad", "avbojd", "kontrakt"]);
 
@@ -111,7 +126,8 @@ function TrackerInner() {
               <WaitingList />
               {store.applications.map((application) => {
               const listing = store.listings.find((item) => item.id === application.listingId);
-              const status = STATUS[application.status];
+              // GB-62: a real application says "Köad" / "Väntar på dig" until the landlord really has it.
+              const status = pillFor(application);
               const expanded = open === application.id;
               if (!listing) return null;
               return (
@@ -129,6 +145,7 @@ function TrackerInner() {
                       nameClassName="text-sm font-medium"
                     />
                     <h2 className="mt-2 text-lg font-semibold tracking-tight">{listing.address}</h2>
+                    <DistanceLine listing={listing} className="mt-0.5" />
                     <p className="mt-1 text-sm text-soft">
                       {listing.area} · {rokShort(listing.rooms)} · {kr(listing.rent)}
                     </p>
@@ -159,7 +176,7 @@ function TrackerInner() {
                           <span className="text-soft">{relative(new Date(new Date(application.appliedAt).getTime() - application.minutesAfterPublish * 60000).toISOString())}</span>
                         </li>
                         <li className="flex justify-between gap-4">
-                          <span>Ansökan skickad</span>
+                          <span>{application.delivery && application.delivery !== "sent" ? "Ansökan gjord i Blixtbo" : "Ansökan skickad"}</span>
                           <span className="text-soft">{formatDateTime(application.appliedAt)}</span>
                         </li>
                         {application.status !== "skickad" ? (
@@ -180,13 +197,12 @@ function TrackerInner() {
             </>
           )
         ) : store.queues.length === 0 ? (
-          <EmptyState
-            title="Inga köer kopplade"
-            body="Koppla Bostadsförmedlingen, Boplats eller Boplats Syd så syns kötid, avgift och förnyelse här."
-            action={<Link href="/kopplingar" className="rounded-full bg-ink px-4 py-2 text-sm text-paper">Koppla en kö</Link>}
-          />
+          <>
+            <SavedQueues />
+          </>
         ) : (
           <>
+            <SavedQueues />
             <QueueKeep storeKeep={store.prefs.keepQueues !== false} queues={store.queues} onToggle={() => store.setPrefs({ keepQueues: store.prefs.keepQueues === false })} />
             {store.queues.map((queue) => {
               const place = queuePlace(queue, store.prefs.keepQueues !== false);
@@ -233,6 +249,77 @@ function TrackerInner() {
   );
 }
 
+type SavedQueue = {
+  id: string;
+  name: string;
+  points: number | null;
+  queueDays: number | null;
+  renewBy: string | null;
+  feeDue: string | null;
+  reminders: boolean;
+  next: { label: string; date: string; daysLeft: number | null } | null;
+};
+
+/** GB-64: the queues the person saved themselves (points, renewal and fee dates). The server keeps them and reminds 14, 7 and 1 day before. */
+function SavedQueues() {
+  const [rows, setRows] = useState<SavedQueue[] | null>(null);
+  useEffect(() => {
+    if (!cloudReady()) return;
+    let alive = true;
+    void supportFetch("/bot/overview")
+      .then(({ response, data }) => {
+        if (alive) setRows(response.ok && Array.isArray((data as { queues?: unknown }).queues) ? ((data as { queues: SavedQueue[] }).queues) : []);
+      })
+      .catch(() => alive && setRows([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!cloudReady()) {
+    return <EmptyState title="Inga köer sparade" body="Logga in för att spara din kö, dina poäng och förnyelsedatum. Då påminner vi dig i tid." />;
+  }
+  if (rows === null) return null;
+  if (rows.length === 0) {
+    return (
+      <EmptyState
+        title="Inga köer sparade"
+        body="Lägg till din kö med poäng och förnyelsedatum. Vi påminner dig 14, 7 och 1 dag innan."
+        action={<Link href="/bot" className="rounded-full bg-ink px-4 py-2 text-sm text-paper">Lägg till en kö</Link>}
+      />
+    );
+  }
+  return (
+    <div className="space-y-3">
+      {rows.map((queue) => (
+        <article key={queue.id} className="rounded-3xl border border-line bg-card p-4">
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="text-lg font-semibold tracking-tight">{queue.name}</h2>
+            <p className="num text-right text-2xl font-semibold tracking-tight">
+              {queue.points != null ? formatNumber(queue.points) : queue.queueDays != null ? formatNumber(queue.queueDays) : "–"}
+              <span className="mt-1 block text-xs font-normal text-soft">{queue.points != null ? "poäng" : "dagar"}</span>
+            </p>
+          </div>
+          <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+            <div className="rounded-2xl bg-paper px-3 py-2">
+              <dt className="text-xs text-soft">Förnyelse</dt>
+              <dd className="mt-1">{queue.renewBy ? formatDate(queue.renewBy) : "Inget datum sparat"}</dd>
+            </div>
+            <div className="rounded-2xl bg-paper px-3 py-2">
+              <dt className="text-xs text-soft">Årsavgift</dt>
+              <dd className="mt-1">{queue.feeDue ? formatDate(queue.feeDue) : "Inget datum sparat"}</dd>
+            </div>
+          </dl>
+          <p className="mt-3 text-sm text-soft">
+            {queue.reminders ? "Påminnelser är på." : "Påminnelser är av."}{" "}
+            <Link href="/bot" className="underline">Ändra</Link>
+          </p>
+        </article>
+      ))}
+      <Link href="/bot" className="inline-block text-sm text-pine underline">Lägg till en kö till</Link>
+    </div>
+  );
+}
+
 function ApplicationCounters() {
   const store = useStore();
   const rows = store.sources.flatMap((source) => {
@@ -269,6 +356,7 @@ function WaitingList() {
           return (
             <li key={spot.listingId} className="text-sm">
               <Link href={`/bostad?id=${listing.id}`} className="font-medium">{listing.address}</Link>
+              <DistanceLine listing={listing} className="mt-0" />
               <p className="mt-0.5 flex items-center gap-2 text-soft">
                 {source ? <LandlordLogo id={source.id} name={source.name} layout="inline" size={16} /> : null}
                 <span>{source?.name}. Vi säger till när en ansökan avslutas och en plats öppnas.</span>

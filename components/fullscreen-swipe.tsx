@@ -1,14 +1,19 @@
 "use client";
 
+import { DistanceLine } from "@/components/distance-line";
 import { useEffect, useRef, useState } from "react";
-import { IconChevron, IconClose } from "@/components/icons";
-import { asset } from "@/lib/asset";
-import { floorLabel, kr, rok } from "@/lib/format";
+import { IconClose, IconUndo } from "@/components/icons";
+import { PhotoStage } from "@/components/photo-stage";
+import { floorLabel, rentText, rok, sqmText } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import {
+  EXIT_MS,
+  exitDistance,
   exitDocumentFullscreen,
   gestureOnRelease,
+  isInteractiveTarget,
   lockAxis,
+  stackProgress,
   type Axis,
 } from "@/lib/swipe";
 import type { Listing } from "@/lib/types";
@@ -23,17 +28,27 @@ export function FullscreenSwipe({
   onYes,
   onApply,
   onSkip,
+  canUndo,
+  onUndo,
+  enter,
+  overlay,
 }: {
   listings: Listing[];
   dialogOpen: boolean;
   rootRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
   onYes: (listing: Listing) => boolean;
-  onApply: (id: string) => void;
+  onApply: (id: string) => unknown;
   onSkip: (id: string) => void;
+  canUndo: boolean;
+  onUndo: () => void;
+  enter: { id: string; dir: "yes" | "no" } | null;
+  /** Rendered inside the fullscreen element, so it stays visible in browser fullscreen. */
+  overlay?: React.ReactNode;
 }) {
   const store = useStore();
   const top = listings[0];
+  const next = listings[1];
   const [x, setX] = useState(0);
   const [y, setY] = useState(0);
   const [axis, setAxis] = useState<Axis>(null);
@@ -50,6 +65,7 @@ export function FullscreenSwipe({
   const photoRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | null>(null);
+  const recover = useRef<number | null>(null);
   const leavingRef = useRef<Direction | null>(null);
   const closing = useRef(false);
   const enteredApi = useRef(false);
@@ -94,11 +110,12 @@ export function FullscreenSwipe({
     }
     leavingRef.current = direction;
     setLeaving(direction);
-    const distance = Math.max(560, window.innerWidth);
     if (direction === "down") setDrag(0, window.innerHeight, "y");
-    else setDrag(direction === "yes" ? distance : -distance, 0, "x");
+    else setDrag(exitDistance(direction, window.innerWidth), 0, "x");
     const id = top.id;
     if (timer.current) window.clearTimeout(timer.current);
+    if (recover.current) window.clearTimeout(recover.current);
+    // The card flies off first; only then is it removed from the list (the next card is already underneath).
     timer.current = window.setTimeout(() => {
       timer.current = null;
       if (direction === "down") {
@@ -107,10 +124,16 @@ export function FullscreenSwipe({
       }
       if (direction === "yes") onApply(id);
       else onSkip(id);
-      leavingRef.current = null;
-      setLeaving(null);
-      setDrag(0, 0, null);
-    }, 240);
+    }, EXIT_MS);
+    if (direction !== "down") {
+      // If the app kept the listing on top, bring the card back instead of leaving it hidden off screen.
+      recover.current = window.setTimeout(() => {
+        recover.current = null;
+        leavingRef.current = null;
+        setLeaving(null);
+        setDrag(0, 0, null);
+      }, EXIT_MS + 600);
+    }
   }
 
   useEffect(() => {
@@ -120,6 +143,10 @@ export function FullscreenSwipe({
   });
 
   useEffect(() => {
+    if (recover.current) {
+      window.clearTimeout(recover.current);
+      recover.current = null;
+    }
     xRef.current = 0;
     yRef.current = 0;
     axisRef.current = null;
@@ -144,6 +171,7 @@ export function FullscreenSwipe({
       body.style.overflow = previous.bodyOverflow;
       html.style.overscrollBehavior = previous.overscroll;
       if (timer.current) window.clearTimeout(timer.current);
+      if (recover.current) window.clearTimeout(recover.current);
       document.getElementById("helskarm-knapp")?.focus();
     };
   }, []);
@@ -190,11 +218,14 @@ export function FullscreenSwipe({
     };
   }, [rootRef]);
 
-  const source = top ? store.sources.find((item) => item.id === top.sourceId) : undefined;
-  const landlord = top?.sourceName || source?.name || "Hyresvärd";
   const photos = top?.photos ?? [];
+  const landlordOf = (listing: Listing) =>
+    listing.sourceName || store.sources.find((source) => source.id === listing.sourceId)?.name || "Hyresvärd";
   const vertical = axis === "y" || leaving === "down";
-  const transform = vertical ? `translate3d(0, ${y}px, 0)` : `translate3d(${x}px, 0, 0) rotate(${x / 32}deg)`;
+  const transform = vertical ? `translate3d(0, ${y}px, 0) rotate(0deg) scale(1)` : `translate3d(${x}px, 0, 0) rotate(${x / 32}deg) scale(1)`;
+  // The next card waits slightly smaller underneath and grows to full size as the top card leaves.
+  const rise = leaving === "yes" || leaving === "no" ? 1 : vertical ? 0 : stackProgress(x);
+  const underTransform = `translate3d(0, 0, 0) rotate(0deg) scale(${(0.94 + 0.06 * rise).toFixed(3)})`;
 
   return (
     <div
@@ -203,7 +234,7 @@ export function FullscreenSwipe({
       aria-modal="true"
       aria-labelledby={top ? "helskarm-adress" : undefined}
       aria-label={top ? undefined : "Helskärm"}
-      className="fixed inset-0 z-40 h-dvh w-full touch-none overflow-hidden bg-ink"
+      className="fixed inset-0 z-40 h-dvh w-full overflow-hidden bg-ink"
     >
       <button
         ref={closeRef}
@@ -219,19 +250,33 @@ export function FullscreenSwipe({
         <IconClose className="h-5 w-5" />
       </button>
       {top ? (
+        <>
+          {[top, next].map((item, depth) => {
+            if (!item) return null;
+            const isTop = depth === 0;
+            return (
         <article
-          className={`swipe-move absolute inset-0 z-0 flex flex-col bg-ink${dragging ? " is-dragging" : ""}`}
-          style={{ transform }}
-          onPointerDown={(event) => {
+            key={item.id}
+            className={`deck-card absolute inset-0 flex flex-col bg-ink${dragging ? " is-dragging" : ""}${isTop && enter?.id === item.id ? " deck-enter" : ""}`}
+            style={{
+              transform: isTop ? transform : underTransform,
+              zIndex: isTop ? 1 : 0,
+              ...(isTop && enter?.id === item.id
+                ? ({ "--enter-x": `${exitDistance(enter.dir, window.innerWidth)}px`, "--enter-r": `${exitDistance(enter.dir, window.innerWidth) / 32}deg` } as React.CSSProperties)
+                : null),
+            }}
+            aria-hidden={isTop ? undefined : true}
+            inert={isTop ? undefined : true}
+          onPointerDown={!isTop ? undefined : (event) => {
             if (leaving || event.button !== 0) return;
-            if ((event.target as HTMLElement).closest("a, button")) return;
+            if (isInteractiveTarget(event.target)) return;
             origin.current = { x: event.clientX, y: event.clientY };
             axisRef.current = null;
             draggingRef.current = true;
             setDragging(true);
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
-          onPointerMove={(event) => {
+          onPointerMove={!isTop ? undefined : (event) => {
             if (!draggingRef.current) return;
             const dx = event.clientX - origin.current.x;
             const dy = event.clientY - origin.current.y;
@@ -240,7 +285,7 @@ export function FullscreenSwipe({
             else if (nextAxis === "x") setDrag(dx, 0, "x");
             else setDrag(0, 0, null);
           }}
-          onPointerUp={(event) => {
+          onPointerUp={!isTop ? undefined : (event) => {
             if (!draggingRef.current) return;
             draggingRef.current = false;
             setDragging(false);
@@ -264,111 +309,97 @@ export function FullscreenSwipe({
             if (gesture.type === "photo") setPhotoIndex(gesture.index);
             setDrag(0, 0, null);
           }}
-          onPointerCancel={() => {
+          onPointerCancel={!isTop ? undefined : () => {
             draggingRef.current = false;
             setDragging(false);
             setDrag(0, 0, null);
           }}
         >
-          <div ref={photoRef} className="relative min-h-0 flex-1 bg-paper-deep">
-            <img
-              src={asset(photos[photoIndex] ?? photos[0])}
-              alt=""
-              draggable={false}
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-            />
+          <PhotoStage
+            photoRef={isTop ? photoRef : undefined}
+            className="bg-paper-deep"
+            photos={item.photos}
+            index={isTop ? photoIndex : 0}
+            onIndex={isTop ? setPhotoIndex : () => undefined}
+            imageClassName="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          >
             <div
-              className="pointer-events-none absolute top-1/4 left-6 rounded-xl border-2 border-pine bg-card/90 px-3 py-1.5 text-lg font-semibold tracking-wide text-pine"
-              style={{ opacity: Math.max(0, Math.min(1, x / 90)) }}
+              className="pointer-events-none absolute top-1/4 left-6 z-10 rounded-xl border-2 border-pine bg-card/90 px-3 py-1.5 text-lg font-semibold tracking-wide text-pine"
+              style={{ opacity: isTop ? Math.max(0, Math.min(1, x / 90)) : 0 }}
             >
               JA
             </div>
             <div
-              className="pointer-events-none absolute top-1/4 right-6 rounded-xl border-2 border-clay bg-card/90 px-3 py-1.5 text-lg font-semibold tracking-wide text-clay"
-              style={{ opacity: Math.max(0, Math.min(1, -x / 90)) }}
+              className="pointer-events-none absolute top-1/4 right-6 z-10 rounded-xl border-2 border-clay bg-card/90 px-3 py-1.5 text-lg font-semibold tracking-wide text-clay"
+              style={{ opacity: isTop ? Math.max(0, Math.min(1, -x / 90)) : 0 }}
             >
               NEJ
             </div>
-            {photos.length > 1 && photoIndex > 0 ? (
-              <button
-                type="button"
-                aria-label="Föregående bild"
-                onClick={() => setPhotoIndex((index) => Math.max(0, index - 1))}
-                className="absolute top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-card/90 text-ink"
-                style={{ left: "max(0.75rem, env(safe-area-inset-left))" }}
-              >
-                <IconChevron className="h-5 w-5" />
-              </button>
-            ) : null}
-            {photos.length > 1 && photoIndex < photos.length - 1 ? (
-              <button
-                type="button"
-                aria-label="Nästa bild"
-                onClick={() => setPhotoIndex((index) => Math.min(photos.length - 1, index + 1))}
-                className="absolute top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-card/90 text-ink"
-                style={{ right: "max(0.75rem, env(safe-area-inset-right))" }}
-              >
-                <IconChevron className="h-5 w-5 rotate-180" />
-              </button>
-            ) : null}
-            {photos.length > 1 ? (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center gap-1.5">
-                {photos.map((src, index) => (
-                  <span
-                    key={`${src}-${index}`}
-                    className={`h-1.5 rounded-full ${index === photoIndex ? "w-4 bg-card" : "w-1.5 bg-card/55"}`}
-                  />
-                ))}
-              </div>
-            ) : null}
-          </div>
+          </PhotoStage>
           <div
-            className="shrink-0 bg-card pt-4 text-ink"
+            className="relative z-20 shrink-0 bg-card pt-4 text-ink"
             style={{
               paddingBottom: "max(1rem, env(safe-area-inset-bottom))",
               paddingLeft: "max(1.25rem, env(safe-area-inset-left))",
               paddingRight: "max(1.25rem, env(safe-area-inset-right))",
             }}
           >
-            <h2 id="helskarm-adress" className="font-serif text-3xl tracking-[-0.03em]">
-              {top.address}
+            <h2 id={isTop ? "helskarm-adress" : undefined} className="font-serif text-3xl tracking-[-0.03em]">
+              {item.address}
             </h2>
+            <DistanceLine listing={item} className="mt-1" />
             <p className="mt-1 text-sm text-soft">
-              {top.area}, {top.city}
+              {item.area}, {item.city}
             </p>
             <p className="num mt-2 text-2xl font-semibold tracking-tight">
-              {kr(top.rent)}
+              {rentText(item)}
               <span className="text-base font-normal text-soft"> / mån</span>
             </p>
             <dl className="mt-3 grid grid-cols-2 gap-2">
-              <Fact label="Rum" value={rok(top.rooms)} />
-              <Fact label="Storlek" value={`${top.sqm} m²`} />
-              <Fact label="Våning" value={floorLabel(top.floor, top.floors)} />
-              <Fact label="Hyresvärd" value={landlord} />
+              <Fact label="Rum" value={rok(item.rooms)} />
+              <Fact label="Storlek" value={sqmText(item)} />
+              <Fact label="Våning" value={floorLabel(item.floor, item.floors, item.floorKnown !== false)} />
+              <Fact label="Hyresvärd" value={landlordOf(item)} />
             </dl>
             <div className="mt-4 flex items-center gap-3">
-              <button
-                type="button"
-                className="grid h-16 w-16 shrink-0 place-items-center rounded-full border border-line text-sm font-medium"
-                onClick={() => commit("no")}
-                aria-label="Nej, hoppa över"
-              >
-                Nej
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!isTop || !canUndo || Boolean(leaving)}
+                  title="Ångra senaste"
+                  className="relative z-20 grid h-12 w-12 touch-manipulation place-items-center rounded-full border border-line text-ink transition-opacity disabled:opacity-35"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={onUndo}
+                  aria-label="Ångra senaste"
+                >
+                  <IconUndo className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  className="relative z-20 grid h-16 w-16 shrink-0 touch-manipulation place-items-center rounded-full border border-line text-sm font-medium"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => commit("no")}
+                  aria-label="Nej, hoppa över"
+                >
+                  Nej
+                </button>
+              </div>
               <p className="flex-1 text-center text-xs leading-snug text-faint">Höger ja · vänster nej · nedåt stänger</p>
-              {top.manualApply ? (
+              {item.manualApply ? (
                 <a
-                  href={top.applyUrl}
+                  href={item.applyUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex h-16 shrink-0 items-center rounded-full border border-line px-4 text-sm font-medium"
+                  className="relative z-20 inline-flex h-16 shrink-0 touch-manipulation items-center rounded-full border border-line px-4 text-sm font-medium"
+                  onPointerDown={(event) => event.stopPropagation()}
                 >
                   Ansök själv
                 </a>
               ) : (
                 <button
                   type="button"
-                  className="grid h-16 w-16 shrink-0 place-items-center rounded-full bg-pine text-sm font-medium text-white"
+                  className="relative z-20 grid h-16 w-16 shrink-0 touch-manipulation place-items-center rounded-full bg-pine text-sm font-medium text-white"
+                  onPointerDown={(event) => event.stopPropagation()}
                   onClick={() => commit("yes")}
                   aria-label="Ja, ansök"
                 >
@@ -378,6 +409,9 @@ export function FullscreenSwipe({
             </div>
           </div>
         </article>
+            );
+          })}
+        </>
       ) : (
         <div className="grid h-full place-items-center px-8 text-center text-paper">
           <div>
@@ -386,6 +420,7 @@ export function FullscreenSwipe({
           </div>
         </div>
       )}
+      {overlay}
     </div>
   );
 }

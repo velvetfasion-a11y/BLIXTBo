@@ -321,7 +321,48 @@ def verify_session(source_id: str, cookie: str, guard=None) -> StepResult:
         client.close()
 
 
-def create_account(source_id: str, username: str, password: str) -> StepResult:
+def verify_live_session(source_id: str, secret: dict) -> StepResult:
+    """Check a session the live login captured, with the landlord, before anything is saved.
+
+    HomeQ: its own token check. Wåhlin, Heimstaden, Victoriahem, SSSB: a logged-in-only page.
+    The others have no check we can make from here; for them the browser saw the logout link and no login form.
+    Returns ok + error "session_verified" | "session_trusted", or a pause like needs_identity (connected, but the landlord asks for more).
+    """
+    from blixtbo.adapters import homeq
+
+    source_id = adapters.canonical(source_id)
+    if settings.landlord_mode != "live":
+        return StepResult(ok=False, error="session_unavailable", title="Sessionen kan inte kontrolleras", body="Kontrollen är avstängd i testläge.")
+    client = _client(source_id)
+    try:
+        if source_id == "homeq":
+            token = str(secret.get("token") or "")
+            if not token:
+                return StepResult(ok=False, error="session_invalid", title="Ingen inloggning", body="Ingen inloggning hos HomeQ hittades.")
+            result = homeq._after_token(client, token, None)
+            if result.ok:
+                return StepResult(ok=True, error="session_verified", title=result.title, body=result.body)
+            if result.error in ("needs_email", "needs_identity"):
+                return result
+            code = "session_unavailable" if result.error in ("unreachable", "captcha", "rate_limited") else "session_invalid"
+            return StepResult(ok=False, error=code, title=result.title, body=result.body)
+        cookie = str(secret.get("cookie") or "")
+        if not cookie:
+            return StepResult(ok=False, error="session_invalid", title="Ingen inloggning", body="Ingen inloggning hittades.")
+        if source_id in adapters.incit.SITES or source_id == "sssb":
+            result = adapters.session(client, source_id, cookie, "status", {})
+            if result.ok:
+                return StepResult(ok=True, error="session_verified", title=result.title, body=result.body)
+            return StepResult(ok=False, error="session_invalid", title=result.title, body=result.body)
+        return StepResult(ok=True, error="session_trusted", title="Kopplat", body="Du är inloggad hos hyresvärden.")
+    except Exception:
+        return StepResult(ok=False, error="session_unavailable", title="Sessionen kunde inte kontrolleras", body="Kontrollen misslyckades. Inget är kopplat.")
+    finally:
+        client.close()
+
+
+def create_account(source_id: str, username: str, password: str, secret: dict | None = None, profile_key: str = "") -> StepResult:
+    """Create the account on the landlord's own site. `secret` receives the token on success."""
     site = landlord(source_id)
     if site and site.requires_bankid and not site.accepts_password:
         return paused("needs_bankid", f"BankID behövs hos {site.name}", f"Du skapar kontot hos {site.name} själv.", bankid=True)
@@ -335,9 +376,48 @@ def create_account(source_id: str, username: str, password: str) -> StepResult:
         return finished("Konto förberett", "Dry-run skapar inget konto.", "created")
     client = _client(source_id)
     try:
-        return adapters.create(client, source_id, username, password)
+        result = adapters.create(client, source_id, username, password, None, secret)
     finally:
         client.close()
+    if result.error == "captcha" and browser_enabled():
+        # The JSON call met a bot check. Try once in a real browser with this user's own profile.
+        from blixtbo import account_browser
+
+        try:
+            browser = account_browser.create(source_id, username, password, profile_key or username, secret)
+        except Exception as exc:  # a broken browser must not hide the honest captcha pause
+            print(f"landlord browser create failed: {type(exc).__name__}", flush=True)
+            browser = None
+        if browser is not None:
+            return browser
+    return result
+
+
+def email_registered(source_id: str, email: str) -> bool | None:
+    """Read-only: does the landlord already have an account with this email? None = cannot tell (or not supported)."""
+    if source_id != "homeq" or settings.landlord_mode != "live":
+        return None
+    from blixtbo.adapters import homeq
+
+    client = _client(source_id)
+    try:
+        return homeq.email_registered(client, email)
+    finally:
+        client.close()
+
+
+def verify_email_code(source_id: str, secret: dict, code: str) -> StepResult:
+    if settings.landlord_mode != "live":
+        return finished("Klart", "Dry-run skickar ingen kod.", "logged_in")
+    client = _client(source_id)
+    try:
+        return adapters.verify_email(client, source_id, secret, code)
+    finally:
+        client.close()
+
+
+def browser_enabled() -> bool:
+    return os.environ.get("ACCOUNT_BROWSER", "1") == "1"
 
 
 def perform(source_id: str, secret: dict, kind: str, payload: dict | None = None) -> StepResult:
